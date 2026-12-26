@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
+import Dropdown from "@/Components/common/Dropdown";
 
 /**
  * Common reusable DataTable component with optional toolbar, row selection, and pagination.
@@ -26,28 +27,50 @@ export default function DataTable({
   onFilterClick,
   showPagination = false,
   paginationLabel,
-  currentPage = 1,
+  currentPage,
   onPageChange,
   totalPages,
   className = "",
 }) {
-  const [filterOpen, setFilterOpen] = useState(false);
-  const filterRef = useRef(null);
+  const [internalPage, setInternalPage] = useState(1);
+  const [internalPerPage, setInternalPerPage] = useState(resultsPerPage || "10");
 
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (filterRef.current && !filterRef.current.contains(event.target)) {
-        setFilterOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  const isControlledPage = typeof onPageChange === "function";
+  const isControlledPerPage = typeof onResultsPerPageChange === "function";
+
+  const activePerPage = isControlledPerPage ? resultsPerPage : internalPerPage;
+  const pageSize = Number(activePerPage) || 10;
+  const computedTotalPages =
+    totalPages ?? Math.max(1, Math.ceil(data.length / pageSize));
+  const rawPage = isControlledPage ? currentPage ?? 1 : internalPage;
+  const activePage = Math.min(Math.max(1, rawPage), computedTotalPages);
+
+  const handlePerPageChange = (val) => {
+    if (isControlledPerPage) {
+      onResultsPerPageChange(val);
+    } else {
+      setInternalPerPage(val);
+      setInternalPage(1);
+    }
+  };
+
+  const handlePageChange = (nextPage) => {
+    if (isControlledPage) {
+      onPageChange(nextPage);
+    } else {
+      setInternalPage(nextPage);
+    }
+  };
+
+  const visibleData =
+    showPagination && !isControlledPage
+      ? data.slice((activePage - 1) * pageSize, activePage * pageSize)
+      : data;
 
   const allSelected =
     selectable &&
-    data.length > 0 &&
-    data.every((row) => selectedIds.includes(row[rowKey]));
+    visibleData.length > 0 &&
+    visibleData.every((row) => selectedIds.includes(row[rowKey]));
 
   return (
     <div className={`w-full ${className}`}>
@@ -59,8 +82,8 @@ export default function DataTable({
               Show Results
             </span>
             <select
-              value={resultsPerPage}
-              onChange={(e) => onResultsPerPageChange?.(e.target.value)}
+              value={activePerPage}
+              onChange={(e) => handlePerPageChange(e.target.value)}
               aria-label="Show results per page"
               className="h-8 rounded-lg border border-[#E2E8F0] bg-white px-2.5 font-delight text-[12px] text-[#0F172A] focus:outline-none cursor-pointer"
             >
@@ -72,57 +95,26 @@ export default function DataTable({
             </select>
           </div>
 
-          <div ref={filterRef} className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setFilterOpen((prev) => !prev);
-                onFilterClick?.();
-              }}
-              aria-expanded={filterOpen}
-              className="inline-flex h-8 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 font-delight text-[12.5px] font-normal text-[#0F172A] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <path d="M4 6h16M7 12h10M10 18h4" />
-              </svg>
-              <span>{selectedFilter && selectedFilter !== "All" ? `Filter: ${selectedFilter}` : "Filter"}</span>
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className={`transition-transform duration-150 ${filterOpen ? "rotate-180" : ""}`}
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-
-            {filterOpen && filterOptions.length > 0 && (
-              <div className="absolute right-0 z-30 mt-1.5 w-44 border border-[#EEF2F6] bg-white p-1.5 shadow-lg">
-                {filterOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => {
-                      onFilterSelect?.(option.value);
-                      setFilterOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between px-3 py-2 text-left font-delight text-[12.5px] transition-colors cursor-pointer ${
-                      selectedFilter === option.value
-                        ? "bg-[#00213E] text-white"
-                        : "text-[#334155] hover:bg-[#F8FAFC]"
-                    }`}
-                  >
-                    <span>{option.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {filterOptions.length > 0 && (
+            <div className="w-44">
+              <Dropdown
+                variant="compact"
+                align="right"
+                options={filterOptions}
+                value={selectedFilter}
+                onChange={(val) => {
+                  onFilterSelect?.(val);
+                  onFilterClick?.();
+                }}
+                placeholder="Filter"
+                icon={
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M4 6h16M7 12h10M10 18h4" />
+                  </svg>
+                }
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -154,7 +146,7 @@ export default function DataTable({
           </thead>
 
           <tbody className="bg-white">
-            {data.map((row) => {
+            {visibleData.map((row) => {
               const id = row[rowKey];
               const isChecked = selectable && selectedIds.includes(id);
 
@@ -197,14 +189,15 @@ export default function DataTable({
       {showPagination && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F5F9] px-5 py-3.5">
           <span className="font-delight text-[12.5px] font-normal text-[#0F172A]">
-            {paginationLabel ?? `Showing 1-${resultsPerPage}`}
+            {paginationLabel ??
+              `Showing ${visibleData.length} of ${data.length}`}
           </span>
 
           <div className="inline-flex h-8 items-center rounded-lg border border-[#E2E8F0] bg-white px-2 gap-2">
             <button
               type="button"
-              onClick={() => onPageChange?.(Math.max(1, currentPage - 1))}
-              disabled={currentPage <= 1}
+              onClick={() => handlePageChange(Math.max(1, activePage - 1))}
+              disabled={activePage <= 1}
               aria-label="Previous page"
               className="flex h-6 w-6 items-center justify-center rounded text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
             >
@@ -213,16 +206,16 @@ export default function DataTable({
               </svg>
             </button>
             <span className="min-w-[20px] text-center font-delight text-[12.5px] font-normal text-[#0F172A]">
-              {String(currentPage).padStart(2, "0")}
+              {String(activePage).padStart(2, "0")}
             </span>
             <button
               type="button"
               onClick={() =>
-                onPageChange?.(
-                  totalPages ? Math.min(totalPages, currentPage + 1) : currentPage + 1
+                handlePageChange(
+                  Math.min(computedTotalPages, activePage + 1)
                 )
               }
-              disabled={Boolean(totalPages && currentPage >= totalPages)}
+              disabled={activePage >= computedTotalPages}
               aria-label="Next page"
               className="flex h-6 w-6 items-center justify-center rounded text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
             >

@@ -20,7 +20,7 @@
 }
 
 body {
-  background: var(--background);
+  background-color: transparent;
   color: var(--foreground);
   font-family: var(--font-delight), ui-sans-serif, system-ui, sans-serif;
   overflow-x: hidden;
@@ -61,4 +61,52 @@ body {
     transparent 1.5px,
     transparent 8px
   );
+}
+
+.sidebar-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(11, 99, 184, 0.35) transparent;
+}
+
+.sidebar-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(11, 99, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(11, 99, 184, 0.6);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.dashboard-hover-cards .crm-card,
+.dashboard-hover-cards section > div > .rounded-2xl,
+.dashboard-hover-cards section > div > .rounded-xl {
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.dashboard-hover-cards .crm-card:hover,
+.dashboard-hover-cards section > div > .rounded-2xl:hover,
+.dashboard-hover-cards section > div > .rounded-xl:hover {
+  transform: translateY(-3px);
+  box-shadow: 0px 12px 32px 0px rgba(0, 33, 62, 0.1);
+}
+
+.dashboard-hover-cards .crm-card:hover {
+  border-color: #cbd5e1;
 }

@@ -5,10 +5,10 @@ import React from "react";
 const SOURCES = [
   { name: "Website", count: "04", variant: "dark", icon: "globe", gridClass: "sm:col-start-1 sm:col-span-11" },
   { name: "Facebook Ads", count: "03", variant: "mint", icon: "facebook", gridClass: "sm:col-start-13 sm:col-span-12" },
-  { name: "Google Ads", count: "03", variant: "neutral", icon: "google", gridClass: "sm:col-start-2 sm:col-span-8" },
-  { name: "Referral", count: "04", variant: "neutral", icon: "referral", gridClass: "sm:col-start-11 sm:col-span-9" },
-  { name: "Whatsapp", count: "03", variant: "neutral", icon: "whatsapp", gridClass: "sm:col-start-4 sm:col-span-7" },
-  { name: "Walk-In Enquiry", count: "04", variant: "mint", icon: "walkin", gridClass: "sm:col-start-12 sm:col-span-10" },
+  { name: "Google Ads", count: "03", variant: "neutral", icon: "google", gridClass: "sm:col-start-1 sm:col-span-11" },
+  { name: "Referral", count: "04", variant: "neutral", icon: "referral", gridClass: "sm:col-start-13 sm:col-span-10" },
+  { name: "Whatsapp", count: "03", variant: "neutral", icon: "whatsapp", gridClass: "sm:col-start-2 sm:col-span-10" },
+  { name: "Walk-In Enquiry", count: "04", variant: "mint", icon: "walkin", gridClass: "sm:col-start-13 sm:col-span-11" },
   { name: "Landing Page", count: "03", variant: "mint", icon: "landing", gridClass: "sm:col-start-2 sm:col-span-10" },
   { name: "Phone Enquiry", count: "03", variant: "dark", icon: "phone", gridClass: "sm:col-start-13 sm:col-span-11" },
 ];

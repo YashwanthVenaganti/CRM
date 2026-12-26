@@ -17,9 +17,9 @@ export default function QuickActionsCard({ onAction }) {
 
         {/* Add Lead */}
         <Button
-          variant="primary"
+          variant="outline"
           size="lg"
-          className="justify-start"
+          className={outlineButtonClass}
           onClick={() => onAction?.("add-lead")}
           icon={
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#10B981] text-white">

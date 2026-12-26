@@ -10,7 +10,6 @@ const ACTIVITIES = [
     time: "3:00 PM",
     date: "17 Dec",
     accent: "bg-[#3B82F6]",
-    active: false,
   },
   {
     id: "act-2",
@@ -19,7 +18,6 @@ const ACTIVITIES = [
     time: "9:00 AM",
     date: "18 Dec",
     accent: "bg-[#10B981]",
-    active: true,
   },
   {
     id: "act-3",
@@ -28,7 +26,6 @@ const ACTIVITIES = [
     time: "2:00 PM",
     date: "17 Dec",
     accent: "bg-[#3B82F6]",
-    active: false,
   },
   {
     id: "act-4",
@@ -37,7 +34,6 @@ const ACTIVITIES = [
     time: "2:00 PM",
     date: "16 Dec",
     accent: "bg-[#22C55E]",
-    active: false,
   },
   {
     id: "act-5",
@@ -46,7 +42,6 @@ const ACTIVITIES = [
     time: "4:30 PM",
     date: "15 Dec",
     accent: "bg-[#3B82F6]",
-    active: false,
   },
   {
     id: "act-6",
@@ -55,7 +50,6 @@ const ACTIVITIES = [
     time: "11:00 AM",
     date: "14 Dec",
     accent: "bg-[#94A3B8]",
-    active: false,
     faded: true,
   },
 ];
@@ -71,49 +65,31 @@ export default function RecentActivitiesCard() {
         {ACTIVITIES.map((item) => (
           <div
             key={item.id}
-            className={`grid grid-cols-[1fr_auto] items-center gap-2 rounded-xl px-3 py-2 transition-all ${item.active
-              ? "bg-gradient-to-r from-[#021B3A] via-[#053A75] to-[#0B63B8] text-white shadow-md"
-              : item.faded
-                ? "bg-[#F8FAFC]/60 text-[#94A3B8] opacity-55"
+            className={`group grid grid-cols-[1fr_auto] items-center gap-2 rounded-xl px-3 py-2 transition-all duration-200 cursor-pointer ${
+              item.faded
+                ? "bg-[#F8FAFC]/60 text-[#94A3B8] opacity-55 border border-transparent"
                 : "bg-[#F8FAFC] border border-[#F1F5F9] text-[#0F172A]"
-              }`}
+            } hover:bg-gradient-to-r hover:from-[#021B3A] hover:via-[#053A75] hover:to-[#0B63B8] hover:text-white hover:border-transparent hover:shadow-md hover:opacity-100`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
-                className={`h-7 w-[3px] shrink-0 rounded-full ${item.active ? "bg-[#10B981]" : item.accent
-                  }`}
+                className={`h-7 w-[3px] shrink-0 rounded-full transition-colors ${item.accent} group-hover:bg-[#10B981]`}
               />
               <div className="min-w-0">
-                <p
-                  className={`truncate font-delight text-[14px] font-normal leading-none tracking-normal ${item.active ? "text-white" : "text-[#0F172A]"
-                    }`}
-                >
+                <p className="truncate font-delight text-[14px] font-normal leading-none tracking-normal text-[#0F172A] transition-colors group-hover:text-white">
                   {item.title}
                 </p>
-                <p
-                  className={`truncate font-delight text-[10px] font-light leading-none mt-1 tracking-normal ${item.active ? "text-white/75" : "text-[#B1B1B1]"
-                    }`}
-                >
+                <p className="truncate font-delight text-[10px] font-light leading-none mt-1 tracking-normal text-[#B1B1B1] transition-colors group-hover:text-white/75">
                   {item.subtitle}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <span
-                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${item.active
-                  ? "bg-white text-[#021B3A]"
-                  : "bg-[#0B63B8] text-white"
-                  }`}
-              >
+              <span className="rounded-md bg-[#0B63B8] px-2 py-0.5 text-[10px] font-semibold text-white transition-colors group-hover:bg-white group-hover:text-[#021B3A]">
                 {item.time}
               </span>
-              <span
-                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${item.active
-                  ? "bg-[#021B3A]/70 text-white border border-white/15"
-                  : "bg-white text-[#475569] border border-[#E2E8F0]"
-                  }`}
-              >
+              <span className="rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#475569] transition-colors group-hover:border-white/15 group-hover:bg-[#021B3A]/70 group-hover:text-white">
                 {item.date}
               </span>
             </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import DashboardShell from "@/Components/common/DashboardShell";
 import Button from "@/Components/common/Button";
 import TotalLeadsCard from "@/Pages/Dashboard/TotalLeadsCard";
@@ -16,8 +17,28 @@ import TeamPerformanceCard from "@/Pages/Dashboard/TeamPerformanceCard";
 import QuickActionsCard from "@/Pages/Dashboard/QuickActionsCard";
 
 export default function Dashboard() {
+  const router = useRouter();
   const [activeNav, setActiveNav] = useState("admin");
   const [searchValue, setSearchValue] = useState("");
+
+  const handleQuickAction = (action) => {
+    switch (action) {
+      case "add-lead":
+        router.push("/all-leads");
+        break;
+      case "pipeline":
+        router.push("/pipeline");
+        break;
+      case "follow-ups":
+        router.push("/follow-ups");
+        break;
+      case "reports":
+        router.push("/reports");
+        break;
+      default:
+        break;
+    }
+  };
 
   return (
     <DashboardShell
@@ -26,7 +47,7 @@ export default function Dashboard() {
       searchValue={searchValue}
       onSearchChange={setSearchValue}
     >
-      <div className="grid grid-cols-1 gap-4">
+      <div className="grid grid-cols-1 gap-4 dashboard-hover-cards">
         {/* Page Title & Action Toolbar */}
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] items-center gap-3 pt-1">
           <h1 className="font-delight text-[36px] font-normal leading-none tracking-normal text-[#0F172A]">
@@ -52,7 +73,7 @@ export default function Dashboard() {
             <Button
               variant="outline"
               size="md"
-              className="border-0 bg-[#F6F6F6] font-delight text-[16px] font-normal leading-none tracking-normal text-[#000000] hover:bg-[#F6F6F6]"
+              className="border-0 bg-[#F6F6F6] font-delight text-[16px] font-normal leading-none tracking-normal text-[#000000] hover:bg-[#00213E] hover:text-white active:bg-[#00213E] active:text-white"
               icon={
                 <svg
                   width="14"
@@ -126,7 +147,7 @@ export default function Dashboard() {
 
         {/* Row 6: Quick Actions */}
         <section className="grid grid-cols-1">
-          <QuickActionsCard />
+          <QuickActionsCard onAction={handleQuickAction} />
         </section>
       </div>
     </DashboardShell>

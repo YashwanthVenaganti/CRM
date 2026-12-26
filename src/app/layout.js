@@ -11,12 +11,17 @@ const delight = localFont({
 export const metadata = {
   title: "WTW Lead CRM — Admin Dashboard",
   description: "WTW Lead CRM Admin Dashboard",
+  icons: {
+    icon: "/icon.svg",
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${delight.variable} h-full antialiased`}>
-      <body className="min-h-full bg-[#F6F8FB] text-[#0F172A] font-delight">
+      <body className="min-h-full bg-transparent text-[#0F172A] font-delight">
         {children}
       </body>
     </html>
