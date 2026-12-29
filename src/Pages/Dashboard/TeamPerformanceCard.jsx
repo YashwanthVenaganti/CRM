@@ -94,7 +94,7 @@ const TEAM_COLUMNS = [
     render: (row) => (
       <span
         className={`inline-flex min-w-[28px] items-center justify-center rounded-md px-2 py-0.5 text-[11.5px] font-bold ${
-          row.lost === "0"
+          Number(row.lost) === 0
             ? "bg-[#F1F5F9] text-[#64748B]"
             : "bg-[#FEE2E2] text-[#DC2626]"
         }`}
@@ -104,26 +104,30 @@ const TEAM_COLUMNS = [
     ),
   },
   {
-    key: "wonValue",
-    header: "Won Value",
+    key: "wonPercent",
+    header: "Won %",
     headerClassName: "py-2.5 px-2 text-right font-medium",
     cellClassName: "py-3 pl-4 text-right font-delight text-[14px] font-semibold text-[#1E293B]",
+    render: (row) => <span>{row.wonPercent}%</span>,
   },
 ];
 
-export default function TeamPerformanceCard() {
+export default function TeamPerformanceCard({ rows = [] }) {
   return (
-    <div className="crm-card p-4 sm:p-5 flex flex-col justify-between min-h-[449px]">
-      <p className="text-[12.5px] font-medium text-[#94A3B8] mb-3">
+    <div className="crm-card p-4 sm:p-5 flex flex-col max-h-[450px]">
+      <p className="text-[12.5px] font-medium text-[#94A3B8] mb-3 shrink-0">
         Team Performance
       </p>
 
       <DataTable
         columns={TEAM_COLUMNS}
-        data={TEAM_ROWS}
-        rowKey="name"
+        data={rows}
+        rowKey="id"
+        emptyMessage="No team performance data yet."
         minWidthClass="min-w-[640px]"
-        headerRowClassName="bg-[#F3F9FF] border-b border-[#F1F5F9] font-delight text-[14px] font-medium text-[#64748B]"
+        className="flex-1 min-h-0 flex flex-col"
+        scrollContainerClassName="flex-1 min-h-0 overflow-y-auto"
+        headerRowClassName="sticky top-0 z-10 bg-[#F3F9FF] border-b border-[#F1F5F9] font-delight text-[14px] font-medium text-[#64748B]"
         rowClassName="h-[76px] hover:bg-[#F8FAFC]/80 transition-colors"
       />
     </div>

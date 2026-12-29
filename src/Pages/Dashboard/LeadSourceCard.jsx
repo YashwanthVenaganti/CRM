@@ -5,12 +5,12 @@ import React from "react";
 const SOURCES = [
   { name: "Website", count: "04", variant: "dark", icon: "globe", gridClass: "sm:col-start-1 sm:col-span-11" },
   { name: "Facebook Ads", count: "03", variant: "mint", icon: "facebook", gridClass: "sm:col-start-13 sm:col-span-12" },
-  { name: "Google Ads", count: "03", variant: "neutral", icon: "google", gridClass: "sm:col-start-1 sm:col-span-11" },
+  { name: "Google Ads", count: "03", variant: "neutral", icon: "google", gridClass: "sm:col-start-2 sm:col-span-9" },
   { name: "Referral", count: "04", variant: "neutral", icon: "referral", gridClass: "sm:col-start-13 sm:col-span-10" },
-  { name: "Whatsapp", count: "03", variant: "neutral", icon: "whatsapp", gridClass: "sm:col-start-2 sm:col-span-10" },
+  { name: "Whatsapp", count: "03", variant: "neutral", icon: "whatsapp", gridClass: "sm:col-start-3 sm:col-span-10" },
   { name: "Walk-In Enquiry", count: "04", variant: "mint", icon: "walkin", gridClass: "sm:col-start-13 sm:col-span-11" },
-  { name: "Landing Page", count: "03", variant: "mint", icon: "landing", gridClass: "sm:col-start-2 sm:col-span-10" },
-  { name: "Phone Enquiry", count: "03", variant: "dark", icon: "phone", gridClass: "sm:col-start-13 sm:col-span-11" },
+  { name: "Landing Page", count: "03", variant: "mint", icon: "landing", gridClass: "sm:col-start-1 sm:col-span-11" },
+  { name: "Phone Enquiry", count: "03", variant: "dark", icon: "phone", gridClass: "sm:col-start-13 sm:col-span-12" },
 ];
 
 function SourceIcon({ type }) {
@@ -91,7 +91,28 @@ function SourceIcon({ type }) {
   }
 }
 
-export default function LeadSourceCard() {
+export default function LeadSourceCard({ sources = [] }) {
+  const countsByName = new Map();
+  if (Array.isArray(sources)) {
+    sources.forEach((s) => {
+      const key = String(s?.name || s?.sourceName || "").trim().toLowerCase();
+      if (!key) return;
+      const count = Array.isArray(s.leads)
+        ? s.leads.length
+        : Number(s.count ?? s.leadCount ?? 0);
+      countsByName.set(key, count);
+    });
+  }
+
+  const items = SOURCES.map((template) => {
+    const key = template.name.toLowerCase();
+    const matchedCount = countsByName.get(key) ?? 0;
+    return {
+      ...template,
+      count: String(matchedCount).padStart(2, "0"),
+    };
+  });
+
   return (
     <div className="crm-card p-4 flex flex-col justify-between overflow-hidden h-full min-h-[285px]">
       <p className="mb-3 font-delight text-[16px] font-normal leading-none tracking-normal text-[#CECECE]">
@@ -109,7 +130,7 @@ export default function LeadSourceCard() {
         </div>
 
         <div className="relative z-10 w-full grid grid-cols-1 sm:grid-cols-24 gap-x-1.5 gap-y-2.5 py-1">
-          {SOURCES.map((source) => {
+          {items.map((source) => {
             const styleClass =
               source.variant === "dark"
                 ? "bg-[#002B4D] text-white shadow-xs"

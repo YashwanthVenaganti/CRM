@@ -2,9 +2,15 @@
 
 import React from "react";
 
-export default function QualifiedLostCard() {
+export default function QualifiedLostCard({
+  qualifiedLeads = 0,
+  lostLeads = 0,
+  totalLeads = 0,
+}) {
   const totalLostBars = 18;
-  const activeLostBars = 2;
+  const activeLostBars = totalLeads > 0 ? Math.min(totalLostBars, Math.round((lostLeads / totalLeads) * totalLostBars)) : 0;
+  const qualifiedPct = totalLeads > 0 ? Math.min(100, Math.round((qualifiedLeads / totalLeads) * 100)) : 0;
+  const fmt = (n) => String(Number(n || 0)).padStart(2, "0");
 
   return (
     <div className="crm-card relative flex flex-col justify-between p-4 gap-4 h-full min-h-[285px]">
@@ -31,7 +37,7 @@ export default function QualifiedLostCard() {
       <div className="pt-8">
         <div className="flex items-center gap-2.5">
           <span className="font-aeonik text-[48px] font-normal leading-none tracking-normal text-[#00437B]">
-            03
+            {fmt(qualifiedLeads)}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EAF4FF] px-2.5 py-1 font-delight text-[12px] font-normal leading-none tracking-normal text-[#001E39]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#0077CC]" />
@@ -41,7 +47,7 @@ export default function QualifiedLostCard() {
 
         {/* Sky-blue track with deep-blue filled progress */}
         <div className="mt-3.5 h-2.5 w-full overflow-hidden rounded-full bg-[#A5D4FF]">
-          <div className="h-full w-[38%] rounded-full bg-[#00559E]" />
+          <div className="h-full rounded-full bg-[#00559E]" style={{ width: `${qualifiedPct}%` }} />
         </div>
       </div>
 
@@ -49,7 +55,7 @@ export default function QualifiedLostCard() {
       <div className="rounded-xl bg-[#F7F7F7] p-3.5">
         <div className="flex items-center gap-2.5">
           <span className="font-delight text-[34px] font-normal leading-none tracking-tight text-[#DCDCDC]">
-            02
+            {fmt(lostLeads)}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-md bg-[#FDECEC] px-2.5 py-1 text-[11.5px] font-normal text-[#C81E1E]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />

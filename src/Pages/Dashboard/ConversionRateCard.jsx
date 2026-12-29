@@ -2,7 +2,12 @@
 
 import React from "react";
 
-export default function ConversionRateCard() {
+export default function ConversionRateCard({
+  conversionRate = 0,
+  convertedLeads = 0,
+}) {
+  const displayRate = `${Number(conversionRate || 0)}%`;
+  const displayConverted = String(Number(convertedLeads || 0)).padStart(2, "0");
   return (
     <div className="crm-card relative flex flex-col justify-between p-4 h-full min-h-[285px]">
       {/* Top-right circular dark navy refresh button */}
@@ -24,7 +29,7 @@ export default function ConversionRateCard() {
           Conversion Rate
         </p>
         <p className="mt-4 font-aeonik text-[64px] font-normal leading-none tracking-normal text-[#00437B]">
-          15%
+          {displayRate}
         </p>
       </div>
 
@@ -35,7 +40,7 @@ export default function ConversionRateCard() {
             Converted
           </span>
           <span className="font-delight text-[34px] font-normal leading-none tracking-tight">
-            04
+            {displayConverted}
           </span>
         </div>
 

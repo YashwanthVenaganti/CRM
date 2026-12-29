@@ -2,7 +2,9 @@
 
 import React from "react";
 
-export default function FollowUpsCard() {
+export default function FollowUpsCard({ todayCount = 0, overdueCount = 0 }) {
+  const formattedToday = String(Number(todayCount || 0)).padStart(2, "0");
+  const formattedOverdue = String(Number(overdueCount || 0)).padStart(2, "0");
   return (
     <div className="crm-card p-4 flex flex-col justify-between h-full min-h-[266px]">
       <div>
@@ -22,7 +24,7 @@ export default function FollowUpsCard() {
                 <path d="M12 19V5" />
                 <path d="m5 12 7-7 7 7" />
               </svg>
-              04
+              {formattedToday}
             </span>
           </div>
           <p className="mt-2 font-delight text-[14px] font-normal leading-none tracking-normal text-[#64748B]">
@@ -37,7 +39,7 @@ export default function FollowUpsCard() {
                 <path d="M5 12h14" />
                 <path d="m12 5 7 7-7 7" />
               </svg>
-              03
+              {formattedOverdue}
             </span>
           </div>
           <p className="mt-2 font-delight text-[14px] font-normal leading-none tracking-normal text-[#64748B]">

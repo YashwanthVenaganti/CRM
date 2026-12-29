@@ -1,12 +1,10 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { axiosGet } from "@/Axios";
+import { isAdminUser, resolveCurrentUser } from "@/utils/authUser";
 import DashboardShell from "@/Components/common/DashboardShell";
 import PageHeader from "@/Components/common/PageHeader";
-import Modal from "@/Components/common/Modal";
-import Button from "@/Components/common/Button";
-
-const MONTHS = ["November 2026", "December 2026", "January 2027"];
 
 const FILTER_TABS = [
   { id: "all", label: "View All", icon: "list" },
@@ -14,147 +12,107 @@ const FILTER_TABS = [
   { id: "tasks", label: "Tasks", icon: "tasks" },
 ];
 
-const INITIAL_COLUMNS = [
-  { key: "mon-30", label: "MON 30", muted: true },
-  { key: "tue-1", label: "TUE 1", muted: false },
-  { key: "wed-2", label: "WED 2", muted: false },
-  { key: "thu-3", label: "THU 3", muted: false },
-  { key: "fri-4", label: "FRI 4", muted: false },
-];
-
-const EXTRA_WEEKEND_COLUMNS = [
-  { key: "sat-5", label: "SAT 5", muted: false },
-  { key: "sun-6", label: "SUN 6", muted: false },
-];
-
-const TIME_ROWS = [
+const ROW_THEMES = [
   {
-    id: "row-1",
-    timeLabel: "9:00AM",
     pillBg: "bg-[#0070E0]",
     dotBg: "bg-[#0070E0]",
     lineColor: "border-[#0070E0]/55",
   },
   {
-    id: "row-2",
-    timeLabel: "10:00AM",
     pillBg: "bg-[#D97706]",
     dotBg: "bg-[#D97706]",
     lineColor: "border-[#D97706]/55",
   },
   {
-    id: "row-3",
-    timeLabel: "11:00AM",
     pillBg: "bg-[#059669]",
     dotBg: "bg-[#059669]",
     lineColor: "border-[#059669]/55",
   },
   {
-    id: "row-4",
-    timeLabel: "12:00PM",
     pillBg: "bg-[#0891B2]",
     dotBg: "bg-[#0891B2]",
     lineColor: "border-[#0891B2]/55",
   },
   {
-    id: "row-5",
-    timeLabel: "1:00PM",
     pillBg: "bg-[#4F46E5]",
     dotBg: "bg-[#4F46E5]",
     lineColor: "border-[#4F46E5]/55",
   },
 ];
 
-const INITIAL_EVENTS = [
-  {
-    id: "ev-call-1",
-    rowId: "row-1",
-    colKey: "tue-1",
-    category: "followup",
-    timeRange: "9:00AM - 10:00AM",
-    tag: "Call",
-    person: "Pooja Desai",
-    subtitle: "Initial Project Discussion",
+const formatHourLabel = (hour) => {
+  const period = hour >= 12 ? "PM" : "AM";
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h12}:00${period}`;
+};
+
+const TIME_ROWS = Array.from({ length: 24 }, (_, hour) => {
+  const theme = ROW_THEMES[hour % ROW_THEMES.length];
+  return {
+    id: `hour-${hour}`,
+    hour,
+    timeLabel: formatHourLabel(hour),
+    ...theme,
+  };
+});
+
+const FOLLOWUP_STYLES = {
+  Call: {
     cardBg: "bg-[#E3F1FF]",
     badgeBg: "bg-[#0070E0]",
     tagBg: "bg-[#EFF6FF] text-[#1D4ED8]",
     tagDot: "bg-[#1D4ED8]",
   },
-  {
-    id: "ev-meeting-1",
-    rowId: "row-2",
-    colKey: "wed-2",
-    category: "followup",
-    timeRange: "9:00AM - 10:00AM",
-    tag: "Meeting",
-    person: "Arjun Mehta",
-    subtitle: "Website Design Review",
+  Meeting: {
     cardBg: "bg-[#FCEBD9]",
     badgeBg: "bg-[#D97706]",
     tagBg: "bg-[#FFF7ED] text-[#C2410C]",
     tagDot: "bg-[#C2410C]",
   },
-  {
-    id: "ev-tasks-1",
-    rowId: "row-3",
-    colKey: "tue-1",
-    category: "tasks",
-    timeRange: "11:00AM - 11:30AM",
-    tag: "Tasks",
-    cardBg: "bg-[#E2F8D9]",
-    badgeBg: "bg-[#16A34A]",
-    tagBg: "bg-[#ECFDF5] text-[#15803D]",
-    tagDot: "bg-[#15803D]",
-    tasks: [
-      {
-        id: "t-1",
-        owner: "John Mavick",
-        title: "Schedule Technical Discovery call with Patel Motors",
-        priority: "High",
-        priorityTone: "bg-[#FEE2E2] text-[#DC2626]",
-        status: "In-Progress",
-        statusTone: "bg-[#FEF3C7] text-[#B45309]",
-      },
-      {
-        id: "t-2",
-        owner: "Sneha Reddy",
-        title: "Prepare CRM Proposal for VERMA Constructions",
-        priority: "Low",
-        priorityTone: "bg-[#F1F5F9] text-[#64748B]",
-        status: "Completed",
-        statusTone: "bg-[#DCFCE7] text-[#15803D]",
-      },
-    ],
-  },
-  {
-    id: "ev-whatsapp-1",
-    rowId: "row-4",
-    colKey: "fri-4",
-    category: "followup",
-    timeRange: "11:00AM - 12:00AM",
-    tag: "Whatsapp",
-    person: "Nithin JK",
-    subtitle: "Marketing Strategy Review",
+  Whatsapp: {
     cardBg: "bg-[#E0F7FA]",
     badgeBg: "bg-[#0891B2]",
     tagBg: "bg-[#ECFEFF] text-[#0E7490]",
     tagDot: "bg-[#0E7490]",
   },
-  {
-    id: "ev-email-1",
-    rowId: "row-5",
-    colKey: "thu-3",
-    category: "followup",
-    timeRange: "11:00AM - 11:30AM",
-    tag: "Email",
-    person: "Sneha Reddy",
-    subtitle: "Budget & Pricing Discussion",
+  Email: {
     cardBg: "bg-[#E8E7FF]",
     badgeBg: "bg-[#4F46E5]",
     tagBg: "bg-[#EEF2FF] text-[#4338CA]",
     tagDot: "bg-[#4338CA]",
   },
-];
+  Demo: {
+    cardBg: "bg-[#E2F8D9]",
+    badgeBg: "bg-[#16A34A]",
+    tagBg: "bg-[#ECFDF5] text-[#15803D]",
+    tagDot: "bg-[#15803D]",
+  },
+};
+
+const toLocalDateKey = (date) => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
+const formatTimeShort = (date) => {
+  const hours = date.getHours();
+  const mins = String(date.getMinutes()).padStart(2, "0");
+  const period = hours >= 12 ? "PM" : "AM";
+  const h12 = hours % 12 === 0 ? 12 : hours % 12;
+  return `${h12}:${mins}${period}`;
+};
+
+const getMondayOfWeek = (date) => {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d;
+};
+
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
 
 function FilterIcon({ type }) {
   if (type === "list") {
@@ -182,35 +140,212 @@ function FilterIcon({ type }) {
 }
 
 export default function Calendar() {
-  const [monthIdx, setMonthIdx] = useState(1); // December 2026
-  const [weekOffset, setWeekOffset] = useState(0);
+  const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [showSevenDays, setShowSevenDays] = useState(false);
   const [activeFilter, setActiveFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [popupPos, setPopupPos] = useState({ top: 0, left: 0 });
+  const closeTimerRef = useRef(null);
+  const [events, setEvents] = useState([]);
+
+  const openHoverPopup = (ev, targetEl) => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (targetEl && typeof window !== "undefined") {
+      const rect = targetEl.getBoundingClientRect();
+      const popupWidth = 288;
+      const left = Math.min(
+        Math.max(12, rect.left),
+        window.innerWidth - popupWidth - 12
+      );
+      const top =
+        rect.bottom + 210 > window.innerHeight
+          ? Math.max(12, rect.top - 190)
+          : rect.bottom + 6;
+      setPopupPos({ top, left });
+    }
+    setSelectedEvent(ev);
+  };
+
+  const scheduleClosePopup = () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      setSelectedEvent(null);
+    }, 120);
+  };
+
+  const cancelClosePopup = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchCalendarEvents = async () => {
+      const user = await resolveCurrentUser();
+      if (!mounted) return;
+      const admin = isAdminUser(user);
+      const params = { limit: 100 };
+      if (!admin && user?.id) {
+        params.assignedToId = user.id;
+      }
+
+      const [fuRes, tasksRes] = await Promise.allSettled([
+        axiosGet("/follow-ups", params),
+        axiosGet("/tasks", params),
+      ]);
+      if (!mounted) return;
+
+      const followUpRows =
+        fuRes.status === "fulfilled"
+          ? fuRes.value?.data?.followUps ||
+            fuRes.value?.data?.rows ||
+            fuRes.value?.data ||
+            []
+          : [];
+
+      const taskRows =
+        tasksRes.status === "fulfilled"
+          ? tasksRes.value?.data?.tasks ||
+            tasksRes.value?.data?.rows ||
+            tasksRes.value?.data ||
+            []
+          : [];
+
+      const scopedFollowUps =
+        !admin && user?.id
+          ? followUpRows.filter(
+              (f) => (f.assignedToId || f.lead?.assignedToId) === user.id
+            )
+          : followUpRows;
+
+      const mappedFollowUps = scopedFollowUps
+        .filter((f) => f.scheduledAt)
+        .map((f) => {
+          const d = new Date(f.scheduledAt);
+          const endD = new Date(d.getTime() + 30 * 60 * 1000);
+          const tag = cap(f.type || f.followUpType) || "Call";
+          const style = FOLLOWUP_STYLES[tag] || FOLLOWUP_STYLES.Call;
+          const person = f.lead
+            ? `${f.lead.firstName || ""} ${f.lead.lastName || ""}`.trim() || "Lead"
+            : "Lead";
+          const assignedName = f.assignedTo
+            ? `${f.assignedTo.firstName || ""} ${f.assignedTo.lastName || ""}`.trim()
+            : "";
+
+          return {
+            id: `fu-${f.id}`,
+            rowId: `hour-${d.getHours()}`,
+            colKey: toLocalDateKey(d),
+            category: "followup",
+            timeRange: `${formatTimeShort(d)} - ${formatTimeShort(endD)}`,
+            tag,
+            person,
+            subtitle:
+              f.outcome ||
+              f.description ||
+              (assignedName ? `Assigned: ${assignedName}` : f.lead?.companyName || "Follow-up"),
+            status: cap(f.status) || "Pending",
+            ...style,
+          };
+        });
+
+      const scopedTasks =
+        !admin && user?.id
+          ? taskRows.filter((t) => t.assignedToId === user.id)
+          : taskRows;
+
+      const taskGroups = new Map();
+      scopedTasks
+        .filter((t) => t.dueAt)
+        .forEach((t) => {
+          const d = new Date(t.dueAt);
+          const colKey = toLocalDateKey(d);
+          const rowId = `hour-${d.getHours()}`;
+          const groupKey = `${colKey}__${rowId}`;
+          const owner = t.assignedTo
+            ? `${t.assignedTo.firstName || ""} ${t.assignedTo.lastName || ""}`.trim()
+            : "Unassigned";
+          const priority = cap(t.priority) || "Medium";
+          const status = t.status === "completed" ? "Completed" : "In-Progress";
+          const item = {
+            id: t.id,
+            owner,
+            title: t.title,
+            priority,
+            priorityTone:
+              priority === "High" || priority === "Urgent"
+                ? "bg-[#FEE2E2] text-[#DC2626]"
+                : "bg-[#F1F5F9] text-[#64748B]",
+            status,
+            statusTone:
+              status === "Completed"
+                ? "bg-[#DCFCE7] text-[#15803D]"
+                : "bg-[#FEF3C7] text-[#B45309]",
+          };
+
+          if (!taskGroups.has(groupKey)) {
+            taskGroups.set(groupKey, {
+              id: `tasks-${groupKey}`,
+              rowId,
+              colKey,
+              category: "tasks",
+              timeRange: formatTimeShort(d),
+              tag: "Tasks",
+              cardBg: "bg-[#E2F8D9]",
+              badgeBg: "bg-[#16A34A]",
+              tagBg: "bg-[#ECFDF5] text-[#15803D]",
+              tagDot: "bg-[#15803D]",
+              tasks: [item],
+            });
+          } else {
+            taskGroups.get(groupKey).tasks.push(item);
+          }
+        });
+
+      setEvents([...mappedFollowUps, ...Array.from(taskGroups.values())]);
+    };
+
+    fetchCalendarEvents();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const visibleColumns = useMemo(() => {
-    const base = showSevenDays
-      ? [...INITIAL_COLUMNS, ...EXTRA_WEEKEND_COLUMNS]
-      : INITIAL_COLUMNS;
-
-    if (weekOffset === 0) return base;
-
+    const monday = getMondayOfWeek(anchorDate);
+    const activeMonth = anchorDate.getMonth();
     const dayNames = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
-    return base.map((col, idx) => {
-      const shiftedDay = 1 + idx + weekOffset * 7;
-      const clamped = ((shiftedDay - 1 + 31) % 31) + 1;
+    const count = showSevenDays ? 7 : 5;
+
+    return Array.from({ length: count }, (_, idx) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + idx);
       return {
-        ...col,
-        label: `${dayNames[idx]} ${clamped}`,
-        muted: false,
+        key: toLocalDateKey(d),
+        label: `${dayNames[idx]} ${d.getDate()}`,
+        muted: d.getMonth() !== activeMonth,
       };
     });
-  }, [showSevenDays, weekOffset]);
+  }, [anchorDate, showSevenDays]);
+
+  const monthLabel = useMemo(
+    () =>
+      anchorDate.toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+      }),
+    [anchorDate]
+  );
 
   const filteredEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return INITIAL_EVENTS.filter((ev) => {
+    return events.filter((ev) => {
       const matchesTab =
         activeFilter === "all" || ev.category === activeFilter;
       const matchesSearch =
@@ -226,11 +361,26 @@ export default function Calendar() {
           ));
       return matchesTab && matchesSearch;
     });
-  }, [activeFilter, search]);
+  }, [events, activeFilter, search]);
 
   const handleToday = () => {
-    setMonthIdx(1);
-    setWeekOffset(0);
+    setAnchorDate(new Date());
+  };
+
+  const shiftMonth = (delta) => {
+    setAnchorDate((prev) => {
+      const next = new Date(prev);
+      next.setMonth(prev.getMonth() + delta);
+      return next;
+    });
+  };
+
+  const shiftWeek = (delta) => {
+    setAnchorDate((prev) => {
+      const next = new Date(prev);
+      next.setDate(prev.getDate() + delta * 7);
+      return next;
+    });
   };
 
   return (
@@ -270,7 +420,7 @@ export default function Calendar() {
                 <button
                   type="button"
                   aria-label="Previous month"
-                  onClick={() => setMonthIdx((i) => Math.max(0, i - 1))}
+                  onClick={() => shiftMonth(-1)}
                   className="flex h-6 w-6 items-center justify-center rounded-full bg-[#00C853] text-white hover:opacity-90 transition-opacity cursor-pointer"
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
@@ -284,15 +434,13 @@ export default function Calendar() {
                     <rect x="3" y="4" width="18" height="18" rx="2" />
                     <path d="M3 10h18" />
                   </svg>
-                  {MONTHS[monthIdx]}
+                  {monthLabel}
                 </span>
 
                 <button
                   type="button"
                   aria-label="Next month"
-                  onClick={() =>
-                    setMonthIdx((i) => Math.min(MONTHS.length - 1, i + 1))
-                  }
+                  onClick={() => shiftMonth(1)}
                   className="flex h-6 w-6 items-center justify-center rounded-full bg-[#00C853] text-white hover:opacity-90 transition-opacity cursor-pointer"
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
@@ -359,7 +507,7 @@ export default function Calendar() {
                   <button
                     type="button"
                     aria-label="Previous week"
-                    onClick={() => setWeekOffset((w) => w - 1)}
+                    onClick={() => shiftWeek(-1)}
                     className="flex h-6 w-6 items-center justify-center rounded-md text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
                   >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -369,7 +517,7 @@ export default function Calendar() {
                   <button
                     type="button"
                     aria-label="Next week"
-                    onClick={() => setWeekOffset((w) => w + 1)}
+                    onClick={() => shiftWeek(1)}
                     className="flex h-6 w-6 items-center justify-center rounded-md text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
                   >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -439,10 +587,10 @@ export default function Calendar() {
                             className="relative z-10 border-r border-[#EEF2F6] last:border-r-0 p-2 pt-2.5"
                           >
                             {cellEvents.map((ev) => (
-                              <button
+                              <div
                                 key={ev.id}
-                                type="button"
-                                onClick={() => setSelectedEvent(ev)}
+                                onMouseEnter={(e) => openHoverPopup(ev, e.currentTarget)}
+                                onMouseLeave={scheduleClosePopup}
                                 className={`w-full rounded-xl p-2 text-left shadow-2xs transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer ${ev.cardBg}`}
                               >
                                 <span
@@ -504,7 +652,7 @@ export default function Calendar() {
                                     </div>
                                   )}
                                 </div>
-                              </button>
+                              </div>
                             ))}
                           </div>
                         );
@@ -518,72 +666,71 @@ export default function Calendar() {
         </section>
       </div>
 
-      {/* Event Details Modal */}
-      <Modal
-        open={Boolean(selectedEvent)}
-        onClose={() => setSelectedEvent(null)}
-        title={selectedEvent ? `${selectedEvent.tag} Details` : "Details"}
-        footer={
-          <Button variant="primary" onClick={() => setSelectedEvent(null)}>
-            Close
-          </Button>
-        }
-      >
-        {selectedEvent && (
-          <div className="space-y-3 text-[13px]">
-            <div className="flex items-center justify-between">
+      {/* Hover Event Details Popup */}
+      {selectedEvent && (
+        <div
+          onMouseEnter={cancelClosePopup}
+          onMouseLeave={scheduleClosePopup}
+          style={{ top: popupPos.top, left: popupPos.left }}
+          className="fixed z-50 w-72 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0px_16px_40px_rgba(15,23,42,0.16)] font-delight"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[#F1F5F9] pb-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium ${selectedEvent.tagBg}`}
+            >
               <span
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium ${selectedEvent.tagBg}`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${selectedEvent.tagDot}`}
-                />
-                {selectedEvent.tag}
-              </span>
-              <span className="font-medium text-[#0F172A]">
-                {selectedEvent.timeRange}
-              </span>
-            </div>
-
-            {selectedEvent.tasks ? (
-              <div className="space-y-2.5 pt-1">
-                {selectedEvent.tasks.map((task) => (
-                  <div
-                    key={task.id}
-                    className="rounded-lg border border-[#EEF2F6] bg-[#F8FAFC] p-3"
-                  >
-                    <p className="text-[11px] text-[#64748B]">{task.owner}</p>
-                    <p className="mt-0.5 font-medium text-[#0F172A]">
-                      {task.title}
-                    </p>
-                    <div className="mt-2 flex gap-2">
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10.5px] font-medium ${task.priorityTone}`}
-                      >
-                        {task.priority}
-                      </span>
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10.5px] font-medium ${task.statusTone}`}
-                      >
-                        {task.status}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-[#EEF2F6] bg-[#F8FAFC] p-3">
-                <p className="text-[14px] font-medium text-[#0F172A]">
-                  {selectedEvent.person}
-                </p>
-                <p className="mt-1 text-[12.5px] text-[#64748B]">
-                  {selectedEvent.subtitle}
-                </p>
-              </div>
-            )}
+                className={`h-1.5 w-1.5 rounded-full ${selectedEvent.tagDot}`}
+              />
+              {selectedEvent.tag}
+            </span>
+            <span className="text-[11.5px] font-medium text-[#0F172A]">
+              {selectedEvent.timeRange}
+            </span>
           </div>
-        )}
-      </Modal>
+
+          {selectedEvent.tasks ? (
+            <div className="max-h-52 space-y-2 overflow-y-auto pr-0.5">
+              {selectedEvent.tasks.map((task) => (
+                <div
+                  key={task.id}
+                  className="rounded-lg border border-[#EEF2F6] bg-[#F8FAFC] p-2.5"
+                >
+                  <p className="text-[10.5px] text-[#64748B]">{task.owner}</p>
+                  <p className="mt-0.5 text-[12px] font-medium text-[#0F172A]">
+                    {task.title}
+                  </p>
+                  <div className="mt-1.5 flex gap-1.5">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${task.priorityTone}`}
+                    >
+                      {task.priority}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${task.statusTone}`}
+                    >
+                      {task.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-lg border border-[#EEF2F6] bg-[#F8FAFC] p-3">
+              <p className="text-[13.5px] font-medium text-[#0F172A]">
+                {selectedEvent.person}
+              </p>
+              <p className="mt-1 text-[12px] text-[#64748B]">
+                {selectedEvent.subtitle}
+              </p>
+              {selectedEvent.status && (
+                <p className="mt-1.5 text-[11px] font-medium text-[#0B63B8]">
+                  Status: {selectedEvent.status}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </DashboardShell>
   );
 }

@@ -1,4 +1,5 @@
 import localFont from "next/font/local";
+import { SnackbarProvider } from "@/Components/common/Snackbar";
 import "./globals.css";
 
 const delight = localFont({
@@ -22,7 +23,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${delight.variable} h-full antialiased`}>
       <body className="min-h-full bg-transparent text-[#0F172A] font-delight">
-        {children}
+        <SnackbarProvider>{children}</SnackbarProvider>
       </body>
     </html>
   );

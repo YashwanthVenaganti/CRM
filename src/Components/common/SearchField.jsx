@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 
 const VARIANT_CLASSES = {
   header:
@@ -11,6 +11,7 @@ const VARIANT_CLASSES = {
 
 /**
  * Common reusable SearchField component shared across Header and page filter bars.
+ * Runs a single typewriter animation (type -> delete -> type) once on page entry.
  */
 export default function SearchField({
   value = "",
@@ -23,6 +24,48 @@ export default function SearchField({
 }) {
   const iconColor = variant === "card" ? "#B8C0CC" : "#94A3B8";
   const iconLeftClass = variant === "card" ? "left-3.5" : "left-3";
+
+  const [charCount, setCharCount] = useState(0);
+  // phase: "typing" | "deleting" | "final" | "done"
+  const [phase, setPhase] = useState("typing");
+
+  useEffect(() => {
+    if (value || !placeholder || phase === "done") return;
+
+    let delay = phase === "deleting" ? 45 : 70;
+    if (phase === "typing" && charCount === placeholder.length) {
+      delay = 1000;
+    } else if (phase === "deleting" && charCount === 0) {
+      delay = 300;
+    }
+
+    const timer = setTimeout(() => {
+      if (phase === "typing") {
+        if (charCount < placeholder.length) {
+          setCharCount((c) => c + 1);
+        } else {
+          setPhase("deleting");
+        }
+      } else if (phase === "deleting") {
+        if (charCount > 0) {
+          setCharCount((c) => c - 1);
+        } else {
+          setPhase("final");
+        }
+      } else if (phase === "final") {
+        if (charCount < placeholder.length) {
+          setCharCount((c) => c + 1);
+        } else {
+          setPhase("done");
+        }
+      }
+    }, delay);
+
+    return () => clearTimeout(timer);
+  }, [charCount, phase, placeholder, value]);
+
+  const animatedPlaceholder =
+    value || phase === "done" ? placeholder : placeholder.slice(0, charCount);
 
   return (
     <div className={`relative w-full ${className}`}>
@@ -48,7 +91,7 @@ export default function SearchField({
         type="text"
         value={value}
         onChange={(e) => onChange?.(e.target.value)}
-        placeholder={placeholder}
+        placeholder={animatedPlaceholder}
         className={`${VARIANT_CLASSES[variant] || VARIANT_CLASSES.header} ${inputClassName}`}
         {...props}
       />

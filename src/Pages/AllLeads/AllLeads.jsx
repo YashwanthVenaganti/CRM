@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { axiosGet, axiosPatch, axiosPost } from "@/Axios";
+import { readPageCache, writePageCache } from "@/utils/pageCache";
+import { showSnackbar } from "@/Components/common/Snackbar";
 import DashboardShell from "@/Components/common/DashboardShell";
 import PageHeader from "@/Components/common/PageHeader";
 import Button from "@/Components/common/Button";
@@ -9,20 +13,20 @@ import SearchField from "@/Components/common/SearchField";
 import Dropdown from "@/Components/common/Dropdown";
 import DataTable from "@/Components/common/DataTable";
 import Modal from "@/Components/common/Modal";
+import Loader from "@/Components/common/Loader";
 import {
-  INITIAL_LEADS,
   LEAD_SOURCES,
   PIPELINE_STAGES,
   PRODUCTS_LIST,
-  TEAM_MEMBERS,
 } from "@/data/crmData";
 
-const STAGE_OPTIONS = ["All Stages", ...PIPELINE_STAGES.map((s) => s.name)];
+const DEFAULT_STAGE_OPTIONS = ["All Stages", ...PIPELINE_STAGES.map((s) => s.name)];
 
 const FILTER_OPTIONS = [
   { label: "All Leads", value: "All" },
   { label: "Temp: Hot", value: "Hot" },
   { label: "Temp: Warm", value: "Warm" },
+  { label: "Temp: Cold", value: "Cold" },
   { label: "Assigned", value: "Assigned" },
   { label: "Unassigned", value: "Unassigned" },
 ];
@@ -46,8 +50,215 @@ const SAMPLE_IMPORT = [
   },
 ];
 
+const mapBackendLeadToRow = (l) => {
+  const fullName = `${l.firstName || ""} ${l.lastName || ""}`.trim() || "Lead";
+  const initials = `${l.firstName?.[0] || "L"}${l.lastName?.[0] || ""}`.toUpperCase();
+  const code = l.leadNumber || l.leadCode || l.id;
+  const company = l.organization?.name || l.companyName || "Direct Enquiry";
+  const ownerName = l.assignedTo
+    ? `${l.assignedTo.firstName || ""} ${l.assignedTo.lastName || ""}`.trim()
+    : null;
+  const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
+  const provider = l.sourceDetails?.provider;
+  const isForm = Boolean(l.sourceDetails?.isPublicForm);
+  const isWebhook = Boolean(provider) && !isForm;
+  const sourceChannel = isWebhook ? "Webhook" : isForm ? "Form" : "Manual";
+  const fallbackSource = isWebhook
+    ? cap(provider)
+    : isForm
+    ? "Lead Form"
+    : "Website Enquiry";
+  return {
+    id: l.id,
+    leadCode: code,
+    name: fullName,
+    initials,
+    avatarBg: "from-[#334155] to-[#0F172A]",
+    company,
+    subtext: `${code} - ${company}`,
+    phone: l.phone || l.mobile || "",
+    email: l.email || "",
+    city: l.city || "",
+    product: l.productInterest || PRODUCTS_LIST[0],
+    budget: Number(l.budget ?? l.estimatedBudget) || 0,
+    source: l.source?.name || fallbackSource,
+    sourceChannel,
+    stage: l.stage?.name || "New",
+    temp: cap(l.temperature) || "Warm",
+    priority: cap(l.priority) || "Medium",
+    assignedTo: ownerName ? "Assigned" : "Unassigned",
+    assignedToId: l.assignedToId || l.assignedTo?.id || null,
+    ownerName,
+    created: l.createdAt
+      ? new Date(l.createdAt).toLocaleDateString("en-GB", {
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        })
+      : "",
+    notes: l.requirement || l.requirementDescription || "",
+  };
+};
+
 export default function AllLeads() {
-  const [leads, setLeads] = useState(INITIAL_LEADS);
+  const router = useRouter();
+  const [leads, setLeads] = useState([]);
+  const [employees, setEmployees] = useState([]);
+  const [stageOptions, setStageOptions] = useState(DEFAULT_STAGE_OPTIONS);
+  const [leadSourceOptions, setLeadSourceOptions] = useState(LEAD_SOURCES);
+  const [productOptions, setProductOptions] = useState(PRODUCTS_LIST);
+  const [sourceIdMap, setSourceIdMap] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [sourceChannelTab, setSourceChannelTab] = useState("All");
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const cachedLeads = readPageCache("all_leads");
+    const cachedEmployees = readPageCache("assign_employees");
+    if (cachedLeads || cachedEmployees) {
+      Promise.resolve().then(() => {
+        if (!mounted) return;
+        if (Array.isArray(cachedLeads)) {
+          setLeads(cachedLeads);
+          setLoading(false);
+        }
+        if (Array.isArray(cachedEmployees)) {
+          setEmployees(cachedEmployees);
+        }
+      });
+    }
+
+    const fetchLeadsAndEmployees = async () => {
+      const [leadsResult, usersResult, pipelineResult, sourcesResult, productsResult] =
+        await Promise.allSettled([
+          axiosGet("/leads", { limit: 100 }),
+          axiosGet("/users", { limit: 100 }),
+          axiosGet("/dashboard/pipeline"),
+          axiosGet("/lead-sources"),
+          axiosGet("/products"),
+        ]);
+
+      if (!mounted) return;
+      setLoading(false);
+
+      if (pipelineResult.status === "fulfilled" && Array.isArray(pipelineResult.value?.data) && pipelineResult.value.data.length > 0) {
+        const first = pipelineResult.value.data[0];
+        const rawStages = Array.isArray(first?.stages)
+          ? (pipelineResult.value.data.find((p) => p.isDefault)?.stages || first.stages)
+          : pipelineResult.value.data;
+        const names = [...rawStages]
+          .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
+          .map((s) => s.name || s.stageName)
+          .filter(Boolean);
+        if (names.length > 0) {
+          setStageOptions(["All Stages", ...names]);
+        }
+      }
+
+      if (sourcesResult.status === "fulfilled") {
+        const rawSources = Array.isArray(sourcesResult.value?.data)
+          ? sourcesResult.value.data
+          : Array.isArray(sourcesResult.value?.data?.rows)
+            ? sourcesResult.value.data.rows
+            : [];
+        const idMap = {};
+        const names = rawSources
+          .map((s) => {
+            const name = s.name || s.sourceName;
+            if (name && s.id) idMap[name] = s.id;
+            return name;
+          })
+          .filter(Boolean);
+        if (names.length > 0) {
+          setLeadSourceOptions(names);
+          setSourceIdMap(idMap);
+        }
+      }
+
+      if (productsResult.status === "fulfilled") {
+        const rawProducts = Array.isArray(productsResult.value?.data)
+          ? productsResult.value.data
+          : Array.isArray(productsResult.value?.data?.products)
+            ? productsResult.value.data.products
+            : Array.isArray(productsResult.value?.data?.rows)
+              ? productsResult.value.data.rows
+              : [];
+        const names = rawProducts
+          .map((p) => p.name || p.title)
+          .filter(Boolean);
+        if (names.length > 0) {
+          setProductOptions(names);
+        }
+      }
+
+      if (leadsResult.status === "fulfilled") {
+        const rows =
+          leadsResult.value?.data?.leads ||
+          leadsResult.value?.data?.rows ||
+          leadsResult.value?.data;
+        if (Array.isArray(rows)) {
+          const mapped = rows.map(mapBackendLeadToRow);
+          setLeads(mapped);
+          writePageCache("all_leads", mapped);
+        }
+        setLoadError("");
+      } else {
+        const msg =
+          leadsResult.reason?.response?.data?.message ||
+          "Unable to load leads. Please check your login or permissions.";
+        setLoadError(msg);
+        showSnackbar(msg, "error");
+      }
+
+      if (usersResult.status === "fulfilled") {
+        const userRows =
+          usersResult.value?.data?.users ||
+          usersResult.value?.data?.rows ||
+          usersResult.value?.data;
+        if (Array.isArray(userRows)) {
+          const mappedEmps = userRows
+            .filter(
+              (u) => !u.role?.isSystemRole && u.role?.name !== "Super Admin"
+            )
+            .map((u) => {
+              const name =
+                `${u.firstName || ""} ${u.lastName || ""}`.trim() ||
+                u.email ||
+                "Employee";
+              const initials = name
+                .split(/\s+/)
+                .map((p) => p[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase();
+              return {
+                id: u.id,
+                name,
+                initials,
+                email: u.email || "",
+                role: u.role?.name || u.designation || "Employee",
+                team: u.team?.name || u.department?.name || "",
+                active: u.status === "active",
+              };
+            });
+          setEmployees(mappedEmps);
+          writePageCache("assign_employees", mappedEmps);
+        }
+      }
+    };
+
+    fetchLeadsAndEmployees();
+    const handleFocus = () => {
+      fetchLeadsAndEmployees();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      mounted = false;
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [refreshKey]);
   const [headerSearch, setHeaderSearch] = useState("");
   const [leadSearch, setLeadSearch] = useState("");
   const [selectedStage, setSelectedStage] = useState("All Stages");
@@ -55,10 +266,24 @@ export default function AllLeads() {
   const [resultsPerPage, setResultsPerPage] = useState("10");
   const [selectedIds, setSelectedIds] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
-  const [banner, setBanner] = useState("");
 
   // Add Lead Modal state
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("newLead") === "true"
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("newLead") === "true") {
+      router.replace("/all-leads", { scroll: false });
+    }
+  }, [router]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState(null);
+  const [importing, setImporting] = useState(false);
   const [newLead, setNewLead] = useState({
     firstName: "",
     lastName: "",
@@ -76,15 +301,55 @@ export default function AllLeads() {
 
   // Assign Lead Modal state
   const [assignIds, setAssignIds] = useState([]);
-  const [assignOwner, setAssignOwner] = useState(
-    TEAM_MEMBERS.find((m) => m.canReceiveLeads)?.name || ""
+  const [assignOwnerId, setAssignOwnerId] = useState("");
+  const [assignSearch, setAssignSearch] = useState("");
+  const [assigning, setAssigning] = useState(false);
+
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => e.active),
+    [employees]
+  );
+
+  const filteredAssignEmployees = useMemo(() => {
+    const q = assignSearch.trim().toLowerCase();
+    if (!q) return activeEmployees;
+    return activeEmployees.filter(
+      (e) =>
+        e.name.toLowerCase().includes(q) ||
+        e.email.toLowerCase().includes(q) ||
+        e.role.toLowerCase().includes(q) ||
+        e.team.toLowerCase().includes(q)
+    );
+  }, [activeEmployees, assignSearch]);
+
+  const openAssignModal = (ids, currentOwnerId = null) => {
+    setAssignIds(ids);
+    setAssignSearch("");
+    if (currentOwnerId && activeEmployees.some((e) => e.id === currentOwnerId)) {
+      setAssignOwnerId(currentOwnerId);
+    } else {
+      setAssignOwnerId(activeEmployees[0]?.id || "");
+    }
+  };
+
+  const channelCounts = useMemo(
+    () => ({
+      All: leads.length,
+      Webhook: leads.filter((l) => l.sourceChannel === "Webhook").length,
+      Form: leads.filter((l) => l.sourceChannel === "Form").length,
+      Manual: leads.filter((l) => l.sourceChannel === "Manual").length,
+    }),
+    [leads]
   );
 
   const filteredLeads = useMemo(() => {
     const query = (leadSearch || headerSearch).trim().toLowerCase();
     return leads.filter((lead) => {
+      const matchesChannel =
+        sourceChannelTab === "All" || lead.sourceChannel === sourceChannelTab;
       const matchesStage =
-        selectedStage === "All Stages" || lead.stage === selectedStage;
+        selectedStage === "All Stages" ||
+        lead.stage.toLowerCase() === selectedStage.toLowerCase();
       const matchesFilter =
         selectedFilter === "All" ||
         lead.temp === selectedFilter ||
@@ -96,9 +361,9 @@ export default function AllLeads() {
         lead.email.toLowerCase().includes(query) ||
         lead.phone.toLowerCase().includes(query) ||
         lead.source.toLowerCase().includes(query);
-      return matchesStage && matchesFilter && matchesQuery;
+      return matchesChannel && matchesStage && matchesFilter && matchesQuery;
     });
-  }, [leads, leadSearch, headerSearch, selectedStage, selectedFilter]);
+  }, [leads, sourceChannelTab, leadSearch, headerSearch, selectedStage, selectedFilter]);
 
   const pageSize = Number(resultsPerPage) || 10;
   const totalPages = Math.max(1, Math.ceil(filteredLeads.length / pageSize));
@@ -126,34 +391,47 @@ export default function AllLeads() {
     );
   };
 
-  const handleImportSample = () => {
-    const imported = SAMPLE_IMPORT.map((item, idx) => {
-      const id = `LD-${1010 + leads.length + idx}`;
-      const fullName = `${item.firstName} ${item.lastName}`.trim();
-      return {
-        id,
-        name: fullName,
-        initials: `${item.firstName[0] || "L"}${item.lastName[0] || ""}`,
-        avatarBg: "from-[#334155] to-[#0F172A]",
-        company: item.company,
-        subtext: `${id} - ${item.company}`,
-        phone: item.phone,
-        email: item.email,
-        city: "Bengaluru",
-        product: PRODUCTS_LIST[idx % PRODUCTS_LIST.length],
-        budget: 120000,
-        source: item.source,
-        stage: "New",
-        temp: "Warm",
-        priority: "Medium",
-        assignedTo: "Unassigned",
-        ownerName: null,
-        created: "22 Dec 2026",
-        notes: "Imported from sample sheet.",
-      };
-    });
-    setLeads((prev) => [...imported, ...prev]);
-    setBanner("2 sample leads imported. Duplicate check completed.");
+  const handleImportExcel = async (e) => {
+    e.preventDefault();
+    if (!importFile) {
+      showSnackbar("Please select an Excel (.xlsx, .xls) or CSV file.", "error");
+      return;
+    }
+    setImporting(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", importFile);
+      const res = await axiosPost("/leads/import", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const importedRows = Array.isArray(res?.data?.leads)
+        ? res.data.leads.map(mapBackendLeadToRow)
+        : [];
+      if (importedRows.length > 0) {
+        setLeads((prev) => {
+          const next = [...importedRows, ...prev];
+          writePageCache("all_leads", next);
+          return next;
+        });
+      }
+      const importedCount = res?.data?.importedCount ?? importedRows.length;
+      const skippedCount = res?.data?.skippedCount ?? 0;
+      showSnackbar(
+        `${importedCount} lead${importedCount === 1 ? "" : "s"} imported${
+          skippedCount > 0 ? ` (${skippedCount} duplicate${skippedCount === 1 ? "" : "s"} skipped)` : ""
+        }.`,
+        "success"
+      );
+      setImportOpen(false);
+      setImportFile(null);
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to import leads.",
+        "error"
+      );
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -193,9 +471,47 @@ export default function AllLeads() {
     URL.revokeObjectURL(url);
   };
 
-  const handleAddLead = (e) => {
+  const handleAddLead = async (e) => {
     e.preventDefault();
     if (!newLead.firstName.trim()) return;
+    try {
+      const res = await axiosPost("/leads", {
+        firstName: newLead.firstName.trim(),
+        lastName: newLead.lastName.trim() || undefined,
+        mobile: newLead.phone || undefined,
+        email: newLead.email || undefined,
+        companyName: newLead.company.trim() || undefined,
+        city: newLead.city.trim() || undefined,
+        estimatedBudget: Number(newLead.budget) || undefined,
+        sourceId: sourceIdMap[newLead.source] || undefined,
+        productInterest: newLead.product || undefined,
+        temperature: (newLead.temperature || "warm").toLowerCase(),
+        priority: (newLead.priority || "medium").toLowerCase(),
+        requirementDescription: newLead.notes || undefined,
+      });
+      if (res?.data) {
+        setLeads((prev) => [mapBackendLeadToRow(res.data), ...prev]);
+        showSnackbar("Lead created successfully.");
+        setAddOpen(false);
+        setNewLead({
+          firstName: "",
+          lastName: "",
+          phone: "",
+          email: "",
+          company: "",
+          city: "",
+          product: productOptions[0] || PRODUCTS_LIST[0],
+          budget: "",
+          source: leadSourceOptions[0] || LEAD_SOURCES[0],
+          temperature: "Hot",
+          priority: "High",
+          notes: "",
+        });
+        return;
+      }
+    } catch {
+      // Fallback to local state update if offline
+    }
     const id = `LD-${1020 + leads.length}`;
     const fullName = `${newLead.firstName} ${newLead.lastName}`.trim();
     const company = newLead.company.trim() || "Direct Enquiry";
@@ -236,51 +552,100 @@ export default function AllLeads() {
       priority: "High",
       notes: "",
     });
-    setBanner(`Lead ${fullName} (${id}) created.`);
+    showSnackbar(`Lead ${fullName} (${id}) created.`);
   };
 
-  const handleConfirmAssign = () => {
-    if (!assignOwner || assignIds.length === 0) return;
-    setLeads((prev) =>
-      prev.map((l) =>
-        assignIds.includes(l.id)
-          ? {
-              ...l,
-              assignedTo: "Assigned",
-              ownerName: assignOwner,
-              stage: l.stage === "New" ? "Assigned" : l.stage,
-            }
-          : l
-      )
-    );
-    setBanner(
-      `${assignIds.length} lead${assignIds.length > 1 ? "s" : ""} assigned to ${assignOwner}.`
-    );
-    setAssignIds([]);
-    setSelectedIds([]);
+  const handleConfirmAssign = async () => {
+    if (!assignOwnerId || assignIds.length === 0) return;
+    const selectedEmp = activeEmployees.find((e) => e.id === assignOwnerId);
+    if (!selectedEmp) return;
+
+    setAssigning(true);
+    try {
+      await Promise.all(
+        assignIds.map((leadId) =>
+          axiosPatch(`/leads/${leadId}/assign`, {
+            assignedToId: selectedEmp.id,
+          })
+        )
+      );
+      setLeads((prev) =>
+        prev.map((l) =>
+          assignIds.includes(l.id)
+            ? {
+                ...l,
+                assignedTo: "Assigned",
+                assignedToId: selectedEmp.id,
+                ownerName: selectedEmp.name,
+              }
+            : l
+        )
+      );
+      showSnackbar(
+        `${assignIds.length} lead${assignIds.length > 1 ? "s" : ""} assigned to ${selectedEmp.name}.`,
+        "success"
+      );
+      setAssignIds([]);
+      setSelectedIds([]);
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to assign lead.",
+        "error"
+      );
+    } finally {
+      setAssigning(false);
+    }
   };
 
-  const handleAutoAssign = () => {
-    const eligible = TEAM_MEMBERS.filter((m) => m.canReceiveLeads);
-    if (eligible.length === 0 || selectedIds.length === 0) return;
-    setLeads((prev) => {
-      let idx = 0;
-      return prev.map((l) => {
-        if (!selectedIds.includes(l.id)) return l;
-        const member = eligible[idx % eligible.length];
-        idx += 1;
-        return {
-          ...l,
-          assignedTo: "Assigned",
-          ownerName: member.name,
-          stage: l.stage === "New" ? "Assigned" : l.stage,
-        };
-      });
-    });
-    setBanner(
-      `${selectedIds.length} lead${selectedIds.length > 1 ? "s" : ""} distributed by round robin.`
-    );
-    setSelectedIds([]);
+  const handleAutoAssign = async () => {
+    if (activeEmployees.length === 0) {
+      showSnackbar("No active employees available for auto-assignment.", "error");
+      return;
+    }
+    if (selectedIds.length === 0) return;
+
+    const assignments = selectedIds.map((leadId, idx) => ({
+      leadId,
+      member: activeEmployees[idx % activeEmployees.length],
+    }));
+
+    setAssigning(true);
+    try {
+      await Promise.all(
+        assignments.map(({ leadId, member }) =>
+          axiosPatch(`/leads/${leadId}/assign`, {
+            assignedToId: member.id,
+          })
+        )
+      );
+      const assignmentMap = new Map(
+        assignments.map(({ leadId, member }) => [leadId, member])
+      );
+      setLeads((prev) =>
+        prev.map((l) => {
+          const member = assignmentMap.get(l.id);
+          if (!member) return l;
+          return {
+            ...l,
+            assignedTo: "Assigned",
+            assignedToId: member.id,
+            ownerName: member.name,
+          };
+        })
+      );
+      showSnackbar(
+        `${selectedIds.length} lead${selectedIds.length > 1 ? "s" : ""} distributed by round robin.`,
+        "success"
+      );
+      setSelectedIds([]);
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to auto-assign leads.",
+        "error"
+      );
+    } finally {
+      setAssigning(false);
+    }
   };
 
   const leadColumns = [
@@ -382,7 +747,7 @@ export default function AllLeads() {
           </span>
           <button
             type="button"
-            onClick={() => setAssignIds([lead.id])}
+            onClick={() => openAssignModal([lead.id], lead.assignedToId)}
             className="inline-flex items-center justify-center rounded-md bg-[#CBE5FF] px-3 py-1 font-delight text-[11.5px] font-normal text-[#0F172A] hover:bg-[#00213E] hover:text-white transition-colors cursor-pointer"
           >
             {lead.assignedTo === "Assigned" ? "Reassign" : "Assign"}
@@ -408,7 +773,10 @@ export default function AllLeads() {
               <Button
                 variant="primary"
                 size="md"
-                onClick={handleImportSample}
+                onClick={() => {
+                  setImportFile(null);
+                  setImportOpen(true);
+                }}
                 className="bg-[#00213E] font-delight text-[14px] font-normal leading-none tracking-normal text-white hover:bg-[#002D54]"
                 icon={
                   <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#10B981] text-white">
@@ -440,6 +808,15 @@ export default function AllLeads() {
               <Button
                 variant="outline"
                 size="md"
+                onClick={() => setRefreshKey((k) => k + 1)}
+                className="bg-[#F6F6F6] border-[#E8ECEF] font-delight text-[14px] font-normal leading-none tracking-normal text-[#0F172A]"
+              >
+                Refresh
+              </Button>
+
+              <Button
+                variant="outline"
+                size="md"
                 onClick={() => setAddOpen(true)}
                 className="bg-[#F6F6F6] border-[#E8ECEF] font-delight text-[14px] font-normal leading-none tracking-normal text-[#0F172A]"
                 icon={
@@ -454,18 +831,43 @@ export default function AllLeads() {
           }
         />
 
-        {banner && (
-          <div className="flex items-center justify-between rounded-xl border border-[#7DFFBC] bg-white px-4 py-2.5 text-[13px] text-[#0F172A] shadow-sm">
-            <span>{banner}</span>
-            <button
-              type="button"
-              onClick={() => setBanner("")}
-              className="text-xs text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+        {/* Lead Channel Tabs (All / Webhook / Form / Direct) */}
+        <section className="flex flex-wrap items-center gap-2">
+          {[
+            { key: "All", label: "All Leads" },
+            { key: "Webhook", label: "Webhook Leads" },
+            { key: "Form", label: "Form Leads" },
+            { key: "Manual", label: "Direct / Manual" },
+          ].map((tab) => {
+            const active = sourceChannelTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => {
+                  setSourceChannelTab(tab.key);
+                  setCurrentPage(1);
+                }}
+                className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-[13px] transition-colors cursor-pointer ${
+                  active
+                    ? "border-[#00213E] bg-[#00213E] text-white"
+                    : "border-[#EEF2F6] bg-white text-[#475569] hover:bg-[#F8FAFC]"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                    active
+                      ? "bg-white/20 text-white"
+                      : "bg-[#F1F5F9] text-[#0F172A]"
+                  }`}
+                >
+                  {channelCounts[tab.key]}
+                </span>
+              </button>
+            );
+          })}
+        </section>
 
         {/* Search & Common Stage Dropdown */}
         <section className="grid grid-cols-1 lg:grid-cols-[1fr_230px] gap-4 items-center">
@@ -483,7 +885,7 @@ export default function AllLeads() {
               setSelectedStage(val);
               setCurrentPage(1);
             }}
-            options={STAGE_OPTIONS}
+            options={stageOptions}
             placeholder="All Stages"
           />
         </section>
@@ -497,7 +899,7 @@ export default function AllLeads() {
             <Button
               size="sm"
               variant="primary"
-              onClick={() => setAssignIds(selectedIds)}
+              onClick={() => openAssignModal(selectedIds)}
             >
               Assign to employee
             </Button>
@@ -520,8 +922,16 @@ export default function AllLeads() {
         )}
 
         {/* Leads Data Table */}
+        {loadError && (
+          <div className="rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13px] text-[#DC2626]">
+            {loadError}
+          </div>
+        )}
         <section className="bg-white border border-[#EEF2F6] shadow-[0px_4px_35px_0px_#D2D2D240] rounded-[12px] overflow-hidden">
-          <DataTable
+          {loading && leads.length === 0 ? (
+            <Loader label="Loading leads..." />
+          ) : (
+            <DataTable
             columns={leadColumns}
             data={pagedLeads}
             rowKey="id"
@@ -547,7 +957,8 @@ export default function AllLeads() {
             currentPage={safePage}
             totalPages={totalPages}
             onPageChange={setCurrentPage}
-          />
+            />
+          )}
         </section>
       </div>
 
@@ -631,14 +1042,14 @@ export default function AllLeads() {
             label="Product / service"
             value={newLead.product}
             onChange={(val) => setNewLead((p) => ({ ...p, product: val }))}
-            options={PRODUCTS_LIST}
+            options={productOptions}
           />
           <Dropdown
             variant="light"
             label="Lead source"
             value={newLead.source}
             onChange={(val) => setNewLead((p) => ({ ...p, source: val }))}
-            options={LEAD_SOURCES}
+            options={leadSourceOptions}
           />
           <Dropdown
             variant="light"
@@ -667,34 +1078,144 @@ export default function AllLeads() {
         </form>
       </Modal>
 
+      {/* Import Leads Excel / CSV Modal */}
+      <Modal
+        open={importOpen}
+        onClose={() => !importing && setImportOpen(false)}
+        title="Import Leads"
+        description="Upload an Excel (.xlsx, .xls) or CSV file to import leads."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <Button
+              variant="soft"
+              disabled={importing}
+              onClick={() => setImportOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="import-leads-form"
+              variant="primary"
+              disabled={importing || !importFile}
+            >
+              {importing ? "Importing..." : "Upload & Import"}
+            </Button>
+          </>
+        }
+      >
+        <form id="import-leads-form" onSubmit={handleImportExcel} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-[12.5px] text-[#475569]">
+              Select Excel / CSV File *
+            </label>
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+              className="block w-full rounded-xl border border-[#E2E8F0] bg-white p-2.5 text-[13px] text-[#0F172A] file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF6FF] file:px-3 file:py-1.5 file:text-[12.5px] file:font-medium file:text-[#0B63B8] hover:file:bg-[#CBE5FF] cursor-pointer"
+            />
+          </div>
+          <p className="rounded-xl border border-[#EEF2F6] bg-[#F8FAFC] p-3 text-[12px] text-[#64748B]">
+            Supported columns: <strong>First Name</strong>, <strong>Last Name</strong> (or <strong>Full Name</strong>), <strong>Company</strong>, <strong>Phone</strong>, <strong>Email</strong>, <strong>City</strong>, <strong>Budget</strong>, <strong>Source</strong>, <strong>Temperature</strong>, <strong>Priority</strong>, <strong>Notes</strong>.
+          </p>
+        </form>
+      </Modal>
+
       {/* Assign Lead Modal */}
       <Modal
         open={assignIds.length > 0}
-        onClose={() => setAssignIds([])}
+        onClose={() => !assigning && setAssignIds([])}
         title="Assign Lead"
         description={`Assign ${assignIds.length} selected lead${assignIds.length > 1 ? "s" : ""} to a team member.`}
         maxWidthClass="max-w-md"
         footer={
           <>
-            <Button variant="soft" onClick={() => setAssignIds([])}>
+            <Button
+              variant="soft"
+              disabled={assigning}
+              onClick={() => setAssignIds([])}
+            >
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleConfirmAssign}>
-              Confirm Assignment
+            <Button
+              variant="primary"
+              disabled={assigning || !assignOwnerId || activeEmployees.length === 0}
+              onClick={handleConfirmAssign}
+            >
+              {assigning ? "Assigning..." : "Assign"}
             </Button>
           </>
         }
       >
-        <Dropdown
-          variant="light"
-          label="Select Sales Executive"
-          value={assignOwner}
-          onChange={setAssignOwner}
-          options={TEAM_MEMBERS.filter((m) => m.active).map((m) => ({
-            label: `${m.name} (${m.role})`,
-            value: m.name,
-          }))}
-        />
+        <div className="space-y-3">
+          {activeEmployees.length === 0 ? (
+            <p className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-[13px] text-[#64748B]">
+              No active employees found. Please add employees in Team &amp; Employees first.
+            </p>
+          ) : (
+            <>
+              <input
+                type="text"
+                value={assignSearch}
+                onChange={(e) => setAssignSearch(e.target.value)}
+                placeholder="Search employee by name, role, or team..."
+                className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-[13px] text-[#0F172A] focus:border-[#0B63B8] focus:outline-none"
+              />
+
+              <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                {filteredAssignEmployees.length === 0 ? (
+                  <p className="py-4 text-center text-[13px] text-[#64748B]">
+                    No matching employees found.
+                  </p>
+                ) : (
+                  filteredAssignEmployees.map((emp) => {
+                    const isSelected = emp.id === assignOwnerId;
+                    return (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        onClick={() => setAssignOwnerId(emp.id)}
+                        className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                          isSelected
+                            ? "border-[#00213E] bg-[#EEF6FF]"
+                            : "border-[#E2E8F0] bg-white hover:bg-[#F8FAFC]"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0B63B8] to-[#00213E] text-[11px] font-semibold text-white">
+                            {emp.initials}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-[13.5px] font-medium text-[#0F172A]">
+                              {emp.name}
+                            </p>
+                            <p className="truncate text-[11.5px] text-[#64748B]">
+                              {emp.role}
+                              {emp.team ? ` • ${emp.team}` : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                            isSelected
+                              ? "border-[#00213E] bg-[#00213E]"
+                              : "border-[#CBD5E1] bg-white"
+                          }`}
+                        >
+                          {isSelected && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </Modal>
     </DashboardShell>
   );

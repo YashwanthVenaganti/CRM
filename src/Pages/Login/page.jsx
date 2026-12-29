@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { axiosGet, axiosPost } from "@/Axios";
+import { showSnackbar } from "@/Components/common/Snackbar";
 
 function WtwLogo() {
   return (
@@ -43,10 +45,53 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [imageMissing, setImageMissing] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [superAdminExists, setSuperAdminExists] = useState(true);
 
-  const handleSubmit = (e) => {
+  useEffect(() => {
+    let mounted = true;
+    const checkSuperAdmin = async () => {
+      try {
+        const res = await axiosGet("/auth/super-admin-exists");
+        if (!mounted) return;
+        const exists = Boolean(res?.data?.exists);
+        setSuperAdminExists(exists);
+        if (!exists) {
+          router.replace("/register");
+        }
+      } catch {
+        // Keep login form visible if backend is unreachable
+      }
+    };
+    checkSuperAdmin();
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    router.push("/");
+    setLoading(true);
+    try {
+      const res = await axiosPost("/auth/login", { email, password });
+      if (res?.data?.token) {
+        localStorage.setItem("crm_token", res.data.token);
+        localStorage.setItem("crm_user", JSON.stringify(res.data.user || {}));
+        showSnackbar("Login successful.", "success");
+        router.push("/");
+      } else {
+        showSnackbar(res?.message || "Login failed. Please try again.", "error");
+      }
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message ||
+          err.message ||
+          "Invalid email or password.",
+        "error"
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -174,23 +219,26 @@ export default function Login() {
             {/* Login Button */}
             <button
               type="submit"
+              disabled={loading}
               style={{
                 background: "linear-gradient(90deg, #0086FF 0%, #001E39 100%)",
               }}
-              className="h-12 w-full rounded-[8px] text-[14px] font-medium text-white shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
+              className="h-12 w-full rounded-[8px] text-[14px] font-medium text-white shadow-sm hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
             >
-              Login
+              {loading ? "Logging in..." : "Login"}
             </button>
 
-            <p className="pt-1 text-center text-[12px] text-[#94A3B8]">
-              Don&apos;t have an account?{" "}
-              <Link
-                href="/signup"
-                className="text-[#0F172A] underline underline-offset-2 hover:text-[#0066CC]"
-              >
-                Sign-up
-              </Link>
-            </p>
+            {!superAdminExists && (
+              <p className="pt-1 text-center text-[12px] text-[#94A3B8]">
+                Don&apos;t have an account?{" "}
+                <Link
+                  href="/signup"
+                  className="text-[#0F172A] underline underline-offset-2 hover:text-[#0066CC]"
+                >
+                  Sign-up
+                </Link>
+              </p>
+            )}
           </form>
         </div>
 

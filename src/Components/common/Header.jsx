@@ -1,8 +1,19 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import { axiosGet } from "@/Axios";
 import SearchField from "@/Components/common/SearchField";
+
+const subscribeUser = (callback) => {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
+};
+
+const getStoredUserJson = () => {
+  if (typeof window === "undefined") return "";
+  return localStorage.getItem("crm_user") || "";
+};
 
 /**
  * Common Header component shared across all CRM screens.
@@ -12,10 +23,91 @@ export default function Header({
   onSearchChange,
   onOpenMobileMenu,
   desktopSidebarOpen = true,
-  userName = "Executive A",
-  unreadCount = 2,
+  userName,
+  unreadCount = 0,
 }) {
   const router = useRouter();
+  const userJson = useSyncExternalStore(subscribeUser, getStoredUserJson, () => "");
+  const [fetchedUnread, setFetchedUnread] = useState(0);
+  const prevUnreadRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const token = localStorage.getItem("crm_token");
+    if (!token) return;
+
+    let mounted = true;
+    const fetchUnread = async () => {
+      try {
+        const res = await axiosGet("/notifications/unread-count");
+        const count = res?.data?.unreadCount;
+        if (mounted && typeof count === "number") {
+          const prevCount = prevUnreadRef.current;
+          prevUnreadRef.current = count;
+          setFetchedUnread(count);
+
+          if (
+            prevCount !== null &&
+            count > prevCount &&
+            "Notification" in window &&
+            window.Notification.permission === "granted"
+          ) {
+            try {
+              const latestRes = await axiosGet("/notifications", { limit: 1, isRead: false });
+              const rows = latestRes?.data?.notifications || latestRes?.data || [];
+              const latest = Array.isArray(rows) ? rows[0] : null;
+              if (latest && latest.metadata?.browserPush !== false) {
+                new window.Notification(latest.title || "CRM Notification", {
+                  body: latest.message || "You have a new CRM notification.",
+                });
+              }
+            } catch {
+              // Ignore push fetch failures
+            }
+          }
+        }
+      } catch {
+        // Ignore if unauthenticated or missing permission
+      }
+    };
+
+    fetchUnread();
+    const interval = setInterval(fetchUnread, 30000);
+    window.addEventListener("focus", fetchUnread);
+    window.addEventListener("notifications-updated", fetchUnread);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+      window.removeEventListener("focus", fetchUnread);
+      window.removeEventListener("notifications-updated", fetchUnread);
+    };
+  }, [userJson]);
+
+  const badgeCount = unreadCount > 0 ? unreadCount : fetchedUnread;
+
+  let parsedUser = null;
+  if (userJson) {
+    try {
+      parsedUser = JSON.parse(userJson);
+    } catch {
+      parsedUser = null;
+    }
+  }
+
+  const fullName = parsedUser
+    ? `${parsedUser.firstName || ""} ${parsedUser.lastName || ""}`.trim()
+    : "";
+  const displayRoleOrName =
+    userName ||
+    fullName ||
+    parsedUser?.email?.split("@")[0] ||
+    "User";
+  const initials = displayRoleOrName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("") || "U";
 
   return (
     <header className="sticky top-0 z-30 backdrop-blur-md px-4 sm:px-6 pt-3 pb-2">
@@ -66,9 +158,9 @@ export default function Header({
               <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
               <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
             </svg>
-            {unreadCount > 0 && (
+            {badgeCount > 0 && (
               <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#00C853] px-1 text-[10px] font-bold text-white">
-                {unreadCount}
+                {badgeCount > 99 ? "99+" : badgeCount}
               </span>
             )}
           </button>
@@ -79,10 +171,10 @@ export default function Header({
             className="flex h-9 items-center gap-2 rounded-xl border border-[#E8EEF5] bg-[#F8FAFC] pl-1.5 pr-2.5 hover:bg-[#F1F5F9] transition-colors cursor-pointer"
           >
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1E293B] to-[#475569] text-[10px] font-bold text-white">
-              EA
+              {initials}
             </span>
             <span className="hidden sm:inline text-[14px] font-semibold text-[#1E293B]">
-              {userName}
+              {displayRoleOrName}
             </span>
           </button>
         </div>

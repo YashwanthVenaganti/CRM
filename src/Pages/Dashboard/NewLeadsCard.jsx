@@ -2,7 +2,14 @@
 
 import React from "react";
 
-export default function NewLeadsCard() {
+export default function NewLeadsCard({
+  totalLeads,
+  newLeads = 0,
+  unassignedLeads = 0,
+  assignedLeads = 0,
+}) {
+  const allLeadsCount = totalLeads ?? newLeads;
+  const fmt = (n) => String(Number(n || 0)).padStart(2, "0");
   return (
     <div className="relative rounded-xl p-[1px] bg-gradient-to-bl from-[#6EE7B7]/80 via-[#EEF2F6] to-[#EEF2F6] shadow-[0px_4px_35px_0px_#D2D2D240] h-full min-h-[235px]">
       <div className="relative flex h-full w-full flex-col justify-between rounded-[11px] bg-white pt-4 overflow-hidden">
@@ -11,26 +18,26 @@ export default function NewLeadsCard() {
         </div>
 
         <div className="relative h-[186px] w-full">
-          {/* Floating Pill 1: Leads | 07 */}
+          {/* Floating Pill 1: All Leads */}
           <div className="absolute left-[9%] top-[36%] z-20 inline-flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 shadow-[0_6px_18px_rgba(15,23,42,0.06)]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#00E676]" />
-            <span className="text-[12px] font-medium text-[#0F172A]">Leads</span>
+            <span className="text-[12px] font-medium text-[#0F172A]">All Leads</span>
             <span className="h-3 w-[1px] bg-[#E2E8F0]" />
-            <span className="text-[12px] font-medium text-[#B8C0CC]">07</span>
+            <span className="text-[12px] font-medium text-[#B8C0CC]">{fmt(allLeadsCount)}</span>
           </div>
 
-          {/* Floating Pill 2: Unassigned 04 */}
+          {/* Floating Pill 2: Unassigned */}
           <div className="absolute left-[28.5%] top-[8%] z-20 inline-flex items-center gap-3 rounded-lg bg-gradient-to-r from-[#008F4C] via-[#004D29] to-[#003D20] px-3.5 py-1.5 shadow-[0_8px_20px_rgba(0,77,41,0.22)]">
             <span className="text-[12px] font-medium text-white">Unassigned</span>
-            <span className="text-[12px] font-medium text-white/95">04</span>
+            <span className="text-[12px] font-medium text-white/95">{fmt(unassignedLeads)}</span>
           </div>
 
-          {/* Floating Pill 3: Assigned | 22 */}
+          {/* Floating Pill 3: Assigned */}
           <div className="absolute right-[10%] top-[6%] z-20 inline-flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 shadow-[0_6px_18px_rgba(15,23,42,0.06)]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#00E676]" />
             <span className="text-[12px] font-medium text-[#0F172A]">Assigned</span>
             <span className="h-3 w-[1px] bg-[#E2E8F0]" />
-            <span className="text-[12px] font-medium text-[#B8C0CC]">22</span>
+            <span className="text-[12px] font-medium text-[#B8C0CC]">{fmt(assignedLeads)}</span>
           </div>
 
           <svg viewBox="0 0 360 140" preserveAspectRatio="none" className="h-full w-full">

@@ -31,6 +31,7 @@ export default function DataTable({
   onPageChange,
   totalPages,
   className = "",
+  scrollContainerClassName = "",
 }) {
   const [internalPage, setInternalPage] = useState(1);
   const [internalPerPage, setInternalPerPage] = useState(resultsPerPage || "10");
@@ -119,7 +120,7 @@ export default function DataTable({
       )}
 
       {/* Responsive Table */}
-      <div className="overflow-x-auto">
+      <div className={`overflow-x-auto ${scrollContainerClassName}`}>
         <table className={`w-full ${minWidthClass} border-collapse text-left`}>
           <thead>
             <tr className={headerRowClassName}>

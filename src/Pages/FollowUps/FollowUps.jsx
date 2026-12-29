@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { axiosGet, axiosPatch, axiosPost, axiosPut } from "@/Axios";
+import { getStoredUser, isSuperAdminUser, resolveCurrentUser } from "@/utils/authUser";
+import { readPageCache, writePageCache } from "@/utils/pageCache";
+import { showSnackbar } from "@/Components/common/Snackbar";
 import DashboardShell from "@/Components/common/DashboardShell";
 import PageHeader from "@/Components/common/PageHeader";
 import Button from "@/Components/common/Button";
 import DataTable from "@/Components/common/DataTable";
 import Modal from "@/Components/common/Modal";
 import Dropdown from "@/Components/common/Dropdown";
-import { INITIAL_LEADS } from "@/data/crmData";
+import Loader from "@/Components/common/Loader";
 
 const INITIAL_FOLLOWUP_ROWS = [
   {
@@ -126,28 +130,288 @@ const PRIORITY_STYLES = {
 };
 
 const STATUS_STYLES = {
+  Completed: "bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]",
   Complete: "bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]",
+  Pending: "bg-[#FEF9C3] text-[#A16207] border border-[#FDE68A]",
+  Rescheduled: "bg-[#E0F2FE] text-[#0284C7] border border-[#BAE6FD]",
+  Cancelled: "bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA]",
   InProgress: "bg-[#FEF9C3] text-[#A16207] border border-[#FDE68A]",
 };
 
-export default function FollowUps() {
-  const [followUps, setFollowUps] = useState(INITIAL_FOLLOWUP_ROWS);
-  const [bucket, setBucket] = useState("upcoming");
-  const [search, setSearch] = useState("");
-  const [rescheduling, setRescheduling] = useState(null);
-  const [rescheduleTime, setRescheduleTime] = useState("");
-  const [scheduleOpen, setScheduleOpen] = useState(false);
+const toDateTimeLocal = (value) => {
+  const d = value ? new Date(value) : new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+};
 
+const formatDisplayTime = (value) => {
+  if (!value) return "Not scheduled";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "Not scheduled";
+  return d.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
+const computeBucket = (statusLower, scheduledAt) => {
+  if (statusLower === "completed" || statusLower === "cancelled") {
+    return "completed";
+  }
+  if (!scheduledAt) return "upcoming";
+  const d = new Date(scheduledAt);
+  if (Number.isNaN(d.getTime())) return "upcoming";
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const endOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    23,
+    59,
+    59,
+    999
+  );
+  if (d < startOfToday) return "overdue";
+  if (d <= endOfToday) return "todays";
+  return "upcoming";
+};
+
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
+
+export default function FollowUps() {
+  const [followUps, setFollowUps] = useState([]);
+  const [leads, setLeads] = useState([]);
+  const [isAdmin, setIsAdmin] = useState(true);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [selectedLeadFilter, setSelectedLeadFilter] = useState("all");
+  const [bucket, setBucket] = useState("all");
+  const [search, setSearch] = useState("");
+  const [editingRow, setEditingRow] = useState(null);
+  const [editForm, setEditForm] = useState({
+    status: "Pending",
+    type: "Call",
+    scheduledAt: "",
+    priority: "Medium",
+    notes: "",
+  });
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [newItem, setNewItem] = useState({
-    leadId: INITIAL_LEADS[0].id,
-    type: "Meeting",
-    time: "25 Dec at 11:00 AM",
+    leadId: "",
+    type: "Call",
+    scheduledAt: toDateTimeLocal(),
     priority: "Medium",
     notes: "",
   });
 
+  useEffect(() => {
+    let mounted = true;
+    const cachedUser = getStoredUser();
+    const cachedSuperAdmin = isSuperAdminUser(cachedUser);
+    const cachedFollowUps = readPageCache("followups_list");
+    const cachedLeads = readPageCache("followups_leads");
+    if (cachedFollowUps || cachedLeads) {
+      Promise.resolve().then(() => {
+        if (!mounted) return;
+        if (Array.isArray(cachedFollowUps)) {
+          setFollowUps(
+            !cachedSuperAdmin && cachedUser?.id
+              ? cachedFollowUps.filter((f) => f.assignedToId === cachedUser.id)
+              : cachedFollowUps
+          );
+          setLoading(false);
+        }
+        if (Array.isArray(cachedLeads)) {
+          setLeads(
+            !cachedSuperAdmin && cachedUser?.id
+              ? cachedLeads.filter((l) => l.assignedToId === cachedUser.id)
+              : cachedLeads
+          );
+        }
+      });
+    }
+
+    const fetchFollowUpsAndLeads = async () => {
+      const user = await resolveCurrentUser();
+      if (!mounted) return;
+      const admin = isSuperAdminUser(user);
+      const followUpParams = { limit: 100 };
+      const leadParams = { limit: 100 };
+      if (!admin && user?.id) {
+        followUpParams.assignedToId = user.id;
+        leadParams.assignedToId = user.id;
+      }
+
+      const [fuRes, leadsRes] = await Promise.allSettled([
+        axiosGet("/follow-ups", followUpParams),
+        axiosGet("/leads", leadParams),
+      ]);
+      if (!mounted) return;
+      setLoading(false);
+      setCurrentUser(user);
+      setIsAdmin(admin);
+
+      if (fuRes.status === "rejected" && leadsRes.status === "rejected") {
+        const msg =
+          leadsRes.reason?.response?.data?.message ||
+          fuRes.reason?.response?.data?.message ||
+          "Unable to load follow-ups. Please check your login or permissions.";
+        setLoadError(msg);
+        showSnackbar(msg, "error");
+      } else {
+        setLoadError("");
+      }
+
+      const rawFollowUps =
+        fuRes.status === "fulfilled"
+          ? fuRes.value?.data?.followUps ||
+            fuRes.value?.data?.rows ||
+            fuRes.value?.data ||
+            []
+          : [];
+
+      const rawLeads =
+        leadsRes.status === "fulfilled"
+          ? leadsRes.value?.data?.leads ||
+            leadsRes.value?.data?.rows ||
+            leadsRes.value?.data ||
+            []
+          : [];
+
+      const scopedLeads =
+        !admin && user?.id
+          ? rawLeads.filter(
+              (l) => (l.assignedToId || l.assignedTo?.id) === user.id
+            )
+          : rawLeads;
+
+      const mappedLeads = scopedLeads.map((l) => ({
+        id: l.id,
+        leadCode: l.leadCode || l.id,
+        name: `${l.firstName || ""} ${l.lastName || ""}`.trim() || "Lead",
+        company: l.companyName || "Direct Enquiry",
+        assignedToId: l.assignedToId || l.assignedTo?.id || null,
+        assignedToName: l.assignedTo
+          ? `${l.assignedTo.firstName || ""} ${l.assignedTo.lastName || ""}`.trim()
+          : "Unassigned",
+        assignedToEmail: l.assignedTo?.email || "",
+      }));
+      setLeads(mappedLeads);
+      writePageCache("followups_leads", mappedLeads);
+
+      const scopedFollowUps =
+        !admin && user?.id
+          ? rawFollowUps.filter(
+              (f) =>
+                (f.assignedToId || f.lead?.assignedToId) === user.id
+            )
+          : rawFollowUps;
+
+      const mappedFollowUps = scopedFollowUps.map((f) => {
+        const name = f.lead
+          ? `${f.lead.firstName || ""} ${f.lead.lastName || ""}`.trim() || "Lead"
+          : "Lead";
+        const initials = name
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((p) => p[0]?.toUpperCase() || "")
+          .join("");
+        const statusLower = (f.status || "pending").toLowerCase();
+        const assignedName = f.assignedTo
+          ? `${f.assignedTo.firstName || ""} ${f.assignedTo.lastName || ""}`.trim()
+          : "Unassigned";
+        const updatedByUser = f.updatedBy || f.createdBy || f.assignedTo;
+        const updatedByName = updatedByUser
+          ? `${updatedByUser.firstName || ""} ${updatedByUser.lastName || ""}`.trim() ||
+            updatedByUser.email
+          : "—";
+        const updatedByRole = updatedByUser?.role?.name || "";
+
+        return {
+          id: f.id,
+          isLeadFallback: false,
+          leadId: f.leadId,
+          leadCode: f.lead?.leadCode || f.leadId,
+          leadName: name,
+          initials: initials || "FU",
+          avatarBg: "from-[#1E293B] to-[#020617]",
+          company: f.lead?.companyName || "Direct Enquiry",
+          assignedToId: f.assignedToId || f.lead?.assignedToId || null,
+          assignedToName: assignedName,
+          assignedToEmail: f.assignedTo?.email || "",
+          updatedByName,
+          updatedByRole,
+          updatedByEmail: updatedByUser?.email || "",
+          type: cap(f.type || f.followUpType) || "Call",
+          scheduledAt: f.scheduledAt || "",
+          time: formatDisplayTime(f.scheduledAt),
+          bucket: computeBucket(statusLower, f.scheduledAt),
+          priority: cap(f.priority) || "Medium",
+          status: cap(statusLower) || "Pending",
+          notes: f.outcome || f.description || f.discussionNotes || "",
+        };
+      });
+
+      const followUpLeadIds = new Set(mappedFollowUps.map((f) => f.leadId));
+      const leadOnlyRows = mappedLeads
+        .filter((l) => !followUpLeadIds.has(l.id) && (l.assignedToId || admin))
+        .map((l) => {
+          const initials = l.name
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((p) => p[0]?.toUpperCase() || "")
+            .join("");
+          return {
+            id: `lead-${l.id}`,
+            isLeadFallback: true,
+            leadId: l.id,
+            leadCode: l.leadCode,
+            leadName: l.name,
+            initials: initials || "LD",
+            avatarBg: "from-[#334155] to-[#0F172A]",
+            company: l.company,
+            assignedToId: l.assignedToId,
+            assignedToName: l.assignedToName,
+            assignedToEmail: l.assignedToEmail,
+            updatedByName: "—",
+            updatedByRole: "",
+            updatedByEmail: "",
+            type: "Call",
+            scheduledAt: "",
+            time: "Not scheduled",
+            bucket: "upcoming",
+            priority: "Medium",
+            status: "Pending",
+            notes: "",
+          };
+        });
+
+      const combinedFollowUps = [...mappedFollowUps, ...leadOnlyRows];
+      setFollowUps(combinedFollowUps);
+      writePageCache("followups_list", combinedFollowUps);
+      if (mappedLeads[0]?.id) {
+        setNewItem((p) => ({ ...p, leadId: p.leadId || mappedLeads[0].id }));
+      }
+    };
+
+    fetchFollowUpsAndLeads();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const counts = useMemo(
     () => ({
+      all: followUps.length,
       todays: followUps.filter((f) => f.bucket === "todays").length,
       upcoming: followUps.filter((f) => f.bucket === "upcoming").length,
       overdue: followUps.filter((f) => f.bucket === "overdue").length,
@@ -156,65 +420,199 @@ export default function FollowUps() {
     [followUps]
   );
 
+  const leadFilterOptions = useMemo(
+    () => [
+      { label: "All Leads", value: "all" },
+      ...leads.map((l) => ({
+        label: l.name,
+        value: l.id,
+      })),
+    ],
+    [leads]
+  );
+
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return followUps.filter(
       (f) =>
-        f.bucket === bucket &&
+        (bucket === "all" || f.bucket === bucket) &&
+        (selectedLeadFilter === "all" || f.leadId === selectedLeadFilter) &&
         (!q ||
           f.leadName.toLowerCase().includes(q) ||
           f.company.toLowerCase().includes(q) ||
-          f.leadId.toLowerCase().includes(q))
+          (f.assignedToName || "").toLowerCase().includes(q) ||
+          (f.leadCode || f.leadId || "").toLowerCase().includes(q))
     );
-  }, [followUps, bucket, search]);
+  }, [followUps, bucket, selectedLeadFilter, search]);
 
-  const handleSchedule = (e) => {
+  const openUpdateModal = (row) => {
+    setEditingRow(row);
+    setEditForm({
+      status: row.status || "Pending",
+      type: row.type || "Call",
+      scheduledAt: toDateTimeLocal(row.scheduledAt),
+      priority: row.priority || "Medium",
+      notes: row.notes || "",
+    });
+  };
+
+  const handleSchedule = async (e) => {
     e.preventDefault();
-    const lead = INITIAL_LEADS.find((l) => l.id === newItem.leadId) || INITIAL_LEADS[0];
-    setFollowUps((prev) => [
-      {
-        id: `FU-${410 + prev.length}`,
+    const lead = leads.find((l) => l.id === newItem.leadId);
+    if (!lead) {
+      showSnackbar("Please select a lead.", "error");
+      return;
+    }
+    const scheduledIso = newItem.scheduledAt
+      ? new Date(newItem.scheduledAt).toISOString()
+      : new Date().toISOString();
+
+    setSaving(true);
+    try {
+      const res = await axiosPost("/follow-ups", {
         leadId: lead.id,
+        assignedToId: lead.assignedToId || currentUser?.id,
+        type: newItem.type.toLowerCase(),
+        scheduledAt: scheduledIso,
+        priority: newItem.priority.toLowerCase(),
+        description: newItem.notes.trim() || undefined,
+      });
+      const created = res?.data;
+      const initials = lead.name
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase() || "")
+        .join("");
+
+      const newRow = {
+        id: created?.id || `FU-${Date.now()}`,
+        isLeadFallback: false,
+        leadId: lead.id,
+        leadCode: lead.leadCode,
         leadName: lead.name,
-        initials: lead.initials,
-        avatarBg: lead.avatarBg,
+        initials: initials || "FU",
+        avatarBg: "from-[#1E293B] to-[#020617]",
         company: lead.company,
+        assignedToId: lead.assignedToId || currentUser?.id || null,
+        assignedToName: lead.assignedToName || "Assigned",
+        assignedToEmail: lead.assignedToEmail || "",
+        updatedByName:
+          `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() ||
+          "You",
+        updatedByRole: currentUser?.role?.name || "",
+        updatedByEmail: currentUser?.email || "",
         type: newItem.type,
-        time: newItem.time || "25 Dec at 11:00 AM",
-        bucket: "upcoming",
+        scheduledAt: scheduledIso,
+        time: formatDisplayTime(scheduledIso),
+        bucket: computeBucket("pending", scheduledIso),
         priority: newItem.priority,
-        status: "InProgress",
-        notes: newItem.notes || "Scheduled follow-up.",
-      },
-      ...prev,
-    ]);
-    setScheduleOpen(false);
-    setNewItem((p) => ({ ...p, notes: "" }));
+        status: "Pending",
+        notes: newItem.notes.trim(),
+      };
+
+      setFollowUps((prev) => [
+        newRow,
+        ...prev.filter((f) => !(f.isLeadFallback && f.leadId === lead.id)),
+      ]);
+      showSnackbar("Follow-up scheduled successfully.", "success");
+      setScheduleOpen(false);
+      setNewItem((p) => ({ ...p, notes: "", scheduledAt: toDateTimeLocal() }));
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to schedule follow-up.",
+        "error"
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleSaveReschedule = (e) => {
+  const handleSaveUpdate = async (e) => {
     e.preventDefault();
-    if (!rescheduling || !rescheduleTime.trim()) return;
-    setFollowUps((prev) =>
-      prev.map((f) =>
-        f.id === rescheduling.id ? { ...f, time: rescheduleTime.trim() } : f
-      )
-    );
-    setRescheduling(null);
-    setRescheduleTime("");
-  };
+    if (!editingRow) return;
 
-  const toggleRowStatus = (id) => {
-    setFollowUps((prev) =>
-      prev.map((f) =>
-        f.id === id
-          ? { ...f, status: f.status === "Complete" ? "InProgress" : "Complete" }
-          : f
-      )
-    );
+    const statusLower = (editForm.status || "pending").toLowerCase();
+    const typeLower = (editForm.type || "call").toLowerCase();
+    const priorityLower = (editForm.priority || "medium").toLowerCase();
+    const scheduledIso = editForm.scheduledAt
+      ? new Date(editForm.scheduledAt).toISOString()
+      : editingRow.scheduledAt || new Date().toISOString();
+
+    setSaving(true);
+    try {
+      let realId = editingRow.id;
+      if (editingRow.isLeadFallback) {
+        const res = await axiosPost("/follow-ups", {
+          leadId: editingRow.leadId,
+          assignedToId: editingRow.assignedToId || currentUser?.id,
+          type: typeLower,
+          scheduledAt: scheduledIso,
+          priority: priorityLower,
+          description: editForm.notes.trim() || undefined,
+        });
+        realId = res?.data?.id || realId;
+        if (realId && statusLower === "completed") {
+          await axiosPatch(`/follow-ups/${realId}/complete`, {
+            outcome: editForm.notes.trim() || undefined,
+          });
+        } else if (realId && statusLower !== "pending") {
+          await axiosPut(`/follow-ups/${realId}`, {
+            status: statusLower,
+            outcome: editForm.notes.trim() || undefined,
+          });
+        }
+      } else {
+        await axiosPut(`/follow-ups/${editingRow.id}`, {
+          status: statusLower,
+          type: typeLower,
+          scheduledAt: scheduledIso,
+          priority: priorityLower,
+          description: editForm.notes.trim() || undefined,
+          outcome: editForm.notes.trim() || undefined,
+        });
+      }
+
+      const actorName =
+        `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() ||
+        currentUser?.email ||
+        editingRow.updatedByName;
+      const actorRole = currentUser?.role?.name || editingRow.updatedByRole || "";
+
+      setFollowUps((prev) =>
+        prev.map((f) =>
+          f.id === editingRow.id
+            ? {
+                ...f,
+                id: realId,
+                isLeadFallback: false,
+                status: editForm.status,
+                type: editForm.type,
+                priority: editForm.priority,
+                scheduledAt: scheduledIso,
+                time: formatDisplayTime(scheduledIso),
+                bucket: computeBucket(statusLower, scheduledIso),
+                notes: editForm.notes.trim(),
+                updatedByName: actorName,
+                updatedByRole: actorRole,
+                updatedByEmail: currentUser?.email || f.updatedByEmail,
+              }
+            : f
+        )
+      );
+      showSnackbar("Follow-up updated successfully.", "success");
+      setEditingRow(null);
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to update follow-up.",
+        "error"
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const tabItems = [
+    { value: "all", label: "All", count: counts.all },
     { value: "todays", label: "Todays", count: counts.todays },
     { value: "upcoming", label: "Upcoming", count: counts.upcoming },
     { value: "overdue", label: "Overdue", count: counts.overdue },
@@ -237,12 +635,40 @@ export default function FollowUps() {
               {row.leadName}
             </p>
             <p className="font-delight text-[11px] font-normal leading-snug text-[#B8C0CC]">
-              {row.leadId} - {row.company}
+              {row.leadCode || row.leadId} - {row.company}
             </p>
           </div>
         </div>
       ),
     },
+    ...(isAdmin
+      ? [
+          {
+            key: "employee",
+            header: "Updated By",
+            render: (row) => {
+              const displayName =
+                row.updatedByName && row.updatedByName !== "—"
+                  ? row.updatedByName
+                  : row.assignedToName;
+              const displayRole = row.updatedByRole;
+              const subText = [displayRole, row.updatedByEmail || row.assignedToEmail]
+                .filter(Boolean)
+                .join(" • ");
+              return (
+                <div className="min-w-0">
+                  <p className="font-delight text-[13px] font-normal text-[#0F172A] truncate">
+                    {displayName}
+                  </p>
+                  <p className="font-delight text-[11px] text-[#94A3B8] truncate">
+                    {subText || "—"}
+                  </p>
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
     {
       key: "type",
       header: "Type",
@@ -284,9 +710,9 @@ export default function FollowUps() {
       render: (row) => (
         <button
           type="button"
-          onClick={() => toggleRowStatus(row.id)}
+          onClick={() => openUpdateModal(row)}
           className={`inline-flex items-center justify-center rounded-md px-3 py-1 text-[11.5px] font-normal transition-opacity hover:opacity-85 cursor-pointer ${
-            STATUS_STYLES[row.status] || STATUS_STYLES.InProgress
+            STATUS_STYLES[row.status] || STATUS_STYLES.Pending
           }`}
         >
           {row.status}
@@ -295,17 +721,14 @@ export default function FollowUps() {
     },
     {
       key: "reschedule",
-      header: "Reschedule",
+      header: "Update",
       render: (row) => (
         <button
           type="button"
-          onClick={() => {
-            setRescheduling(row);
-            setRescheduleTime(row.time);
-          }}
+          onClick={() => openUpdateModal(row)}
           className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1 text-[12px] font-normal text-[#0F172A] hover:bg-[#00213E] hover:text-white hover:border-[#00213E] transition-colors cursor-pointer"
         >
-          <span>Reschedule</span>
+          <span>Update</span>
           <svg
             width="12"
             height="12"
@@ -332,18 +755,29 @@ export default function FollowUps() {
           subtitle="Overdue follow-ups are detected automatically."
           className="shadow-[0px_4px_55px_0px_#C2C2C240]"
           actions={
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setScheduleOpen(true)}
-              icon={
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              }
-            >
-              Schedule Follow-up
-            </Button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="w-52">
+                <Dropdown
+                  variant="light"
+                  value={selectedLeadFilter}
+                  onChange={setSelectedLeadFilter}
+                  options={leadFilterOptions}
+                  placeholder="All Leads"
+                />
+              </div>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => setScheduleOpen(true)}
+                icon={
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                }
+              >
+                Schedule Follow-up
+              </Button>
+            </div>
           }
         />
 
@@ -384,29 +818,38 @@ export default function FollowUps() {
         </section>
 
         {/* Follow Ups Table Card */}
+        {loadError && (
+          <div className="rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13px] text-[#DC2626]">
+            {loadError}
+          </div>
+        )}
         <section className="rounded-[12px] border border-[#EEF2F6] bg-white shadow-[0px_4px_55px_0px_#C2C2C240] overflow-hidden">
-          <DataTable
-            columns={columns}
-            data={visibleRows}
-            rowKey="id"
-            showToolbar
-            showPagination
-          />
+          {loading && followUps.length === 0 ? (
+            <Loader label="Loading follow-ups..." />
+          ) : (
+            <DataTable
+              columns={columns}
+              data={visibleRows}
+              rowKey="id"
+              showToolbar
+              showPagination
+            />
+          )}
         </section>
       </div>
 
       {/* Schedule Follow-up Modal */}
       <Modal
         open={scheduleOpen}
-        onClose={() => setScheduleOpen(false)}
+        onClose={() => !saving && setScheduleOpen(false)}
         title="Schedule Follow-up"
         footer={
           <>
-            <Button variant="soft" onClick={() => setScheduleOpen(false)}>
+            <Button variant="soft" disabled={saving} onClick={() => setScheduleOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" form="schedule-followup-form" variant="primary">
-              Schedule
+            <Button type="submit" form="schedule-followup-form" variant="primary" disabled={saving || leads.length === 0}>
+              {saving ? "Scheduling..." : "Schedule"}
             </Button>
           </>
         }
@@ -417,10 +860,18 @@ export default function FollowUps() {
             label="Select Lead"
             value={newItem.leadId}
             onChange={(val) => setNewItem((p) => ({ ...p, leadId: val }))}
-            options={INITIAL_LEADS.map((l) => ({
-              label: `${l.name} (${l.company})`,
-              value: l.id,
-            }))}
+            placeholder="Select a lead"
+            options={
+              leads.length > 0
+                ? leads.map((l) => ({
+                    label:
+                      l.company && l.company !== "Direct Enquiry"
+                        ? `${l.name} (${l.company})`
+                        : l.name,
+                    value: l.id,
+                  }))
+                : [{ label: "No leads available", value: "" }]
+            }
           />
           <div className="grid grid-cols-2 gap-3">
             <Dropdown
@@ -428,22 +879,24 @@ export default function FollowUps() {
               label="Type"
               value={newItem.type}
               onChange={(val) => setNewItem((p) => ({ ...p, type: val }))}
-              options={["Meeting", "Whatsapp", "Email", "Call", "Demo"]}
+              options={["Call", "Meeting", "Whatsapp", "Email", "Demo", "Other"]}
             />
             <Dropdown
               variant="light"
               label="Priority"
               value={newItem.priority}
               onChange={(val) => setNewItem((p) => ({ ...p, priority: val }))}
-              options={["Immediate", "High", "Medium", "Low"]}
+              options={["High", "Medium", "Low"]}
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-[12.5px] text-[#475569]">Time</label>
+            <label className="mb-1.5 block text-[12.5px] text-[#475569]">Date &amp; Time</label>
             <input
-              value={newItem.time}
-              onChange={(e) => setNewItem((p) => ({ ...p, time: e.target.value }))}
-              className="h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-[13px] focus:border-[#0B63B8] focus:outline-none"
+              type="datetime-local"
+              required
+              value={newItem.scheduledAt}
+              onChange={(e) => setNewItem((p) => ({ ...p, scheduledAt: e.target.value }))}
+              className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-[13px] focus:border-[#0B63B8] focus:outline-none"
             />
           </div>
           <div>
@@ -459,33 +912,68 @@ export default function FollowUps() {
         </form>
       </Modal>
 
-      {/* Reschedule Modal */}
+      {/* Update Follow-up Status & Date/Time Modal */}
       <Modal
-        open={Boolean(rescheduling)}
-        onClose={() => setRescheduling(null)}
-        title="Reschedule Follow-up"
-        description={rescheduling ? `${rescheduling.leadName} (${rescheduling.company})` : ""}
+        open={Boolean(editingRow)}
+        onClose={() => !saving && setEditingRow(null)}
+        title="Update Follow-up"
+        description={editingRow ? `${editingRow.leadName} (${editingRow.company})` : ""}
         maxWidthClass="max-w-md"
         footer={
           <>
-            <Button variant="soft" onClick={() => setRescheduling(null)}>
+            <Button variant="soft" disabled={saving} onClick={() => setEditingRow(null)}>
               Cancel
             </Button>
-            <Button type="submit" form="reschedule-form" variant="primary">
-              Save Time
+            <Button type="submit" form="update-followup-form" variant="primary" disabled={saving}>
+              {saving ? "Saving..." : "Save Changes"}
             </Button>
           </>
         }
       >
-        <form id="reschedule-form" onSubmit={handleSaveReschedule} className="space-y-4">
+        <form id="update-followup-form" onSubmit={handleSaveUpdate} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <Dropdown
+              variant="light"
+              label="Status"
+              value={editForm.status}
+              onChange={(val) => setEditForm((p) => ({ ...p, status: val }))}
+              options={["Pending", "Rescheduled", "Completed", "Cancelled"]}
+            />
+            <Dropdown
+              variant="light"
+              label="Type"
+              value={editForm.type}
+              onChange={(val) => setEditForm((p) => ({ ...p, type: val }))}
+              options={["Call", "Meeting", "Whatsapp", "Email", "Demo", "Other"]}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block text-[12.5px] text-[#475569]">Calling Date &amp; Time</label>
+              <input
+                type="datetime-local"
+                required
+                value={editForm.scheduledAt}
+                onChange={(e) => setEditForm((p) => ({ ...p, scheduledAt: e.target.value }))}
+                className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-[13px] focus:border-[#0B63B8] focus:outline-none"
+              />
+            </div>
+            <Dropdown
+              variant="light"
+              label="Priority"
+              value={editForm.priority}
+              onChange={(val) => setEditForm((p) => ({ ...p, priority: val }))}
+              options={["High", "Medium", "Low"]}
+            />
+          </div>
           <div>
-            <label className="mb-1.5 block text-[12.5px] text-[#475569]">New Date &amp; Time</label>
-            <input
-              required
-              value={rescheduleTime}
-              onChange={(e) => setRescheduleTime(e.target.value)}
-              className="h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-[13px] focus:border-[#0B63B8] focus:outline-none"
-              placeholder="e.g. 26 Dec at 03:00 PM"
+            <label className="mb-1.5 block text-[12.5px] text-[#475569]">Notes / Outcome</label>
+            <textarea
+              rows={3}
+              value={editForm.notes}
+              onChange={(e) => setEditForm((p) => ({ ...p, notes: e.target.value }))}
+              className="w-full rounded-xl border border-[#E2E8F0] p-3 text-[13px] focus:border-[#0B63B8] focus:outline-none"
+              placeholder="Call outcome or follow-up notes..."
             />
           </div>
         </form>

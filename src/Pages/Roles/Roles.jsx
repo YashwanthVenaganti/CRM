@@ -1,12 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { axiosDelete, axiosGet, axiosPost, axiosPut } from "@/Axios";
+import { readPageCache, writePageCache } from "@/utils/pageCache";
+import { showSnackbar } from "@/Components/common/Snackbar";
 import DashboardShell from "@/Components/common/DashboardShell";
 import PageHeader from "@/Components/common/PageHeader";
 import Button from "@/Components/common/Button";
 import Dropdown from "@/Components/common/Dropdown";
 import Modal from "@/Components/common/Modal";
-import { INITIAL_ROLES } from "@/data/crmData";
+import Loader from "@/Components/common/Loader";
 
 const MODULES = [
   "Dashboard",
@@ -14,6 +17,7 @@ const MODULES = [
   "Pipeline",
   "Follow-ups",
   "Tasks",
+  "Contacts & Companies",
   "Deals",
   "Quotations",
   "Team",
@@ -55,63 +59,339 @@ const ROLE_META = {
   },
 };
 
+const buildFullPermissions = () =>
+  MODULES.reduce((acc, mod) => {
+    acc[mod] = [...ACTIONS];
+    return acc;
+  }, {});
+
+const BACKEND_MODULE_MAP = {
+  dashboard: "Dashboard",
+  leads: "Leads",
+  pipelines: "Pipeline",
+  follow_ups: "Follow-ups",
+  tasks: "Tasks",
+  contacts: "Contacts & Companies",
+  organizations: "Contacts & Companies",
+  deals: "Deals",
+  quotations: "Quotations",
+  teams: "Team",
+  users: "Team",
+  roles: "Roles",
+  settings: "Settings",
+};
+
+const BACKEND_ACTION_MAP = {
+  view: "View",
+  create: "Add",
+  update: "Edit",
+  delete: "Delete",
+  assign: "Assign",
+  reassign: "Reassign",
+  import: "Import",
+  export: "Export",
+  approve: "Approve",
+  download: "Download",
+};
+
+const mapBackendPermissions = (role) => {
+  if (role?.isSystemRole || role?.name === "Super Admin") {
+    return buildFullPermissions();
+  }
+  if (!Array.isArray(role?.permissions)) {
+    return role?.permissions && typeof role.permissions === "object"
+      ? role.permissions
+      : {};
+  }
+  const matrix = {};
+  role.permissions.forEach((p) => {
+    const key = p.permissionKey || "";
+    const [rawMod, rawAct] = key.split(".");
+    const uiMod = BACKEND_MODULE_MAP[rawMod];
+    const uiAct = BACKEND_ACTION_MAP[rawAct];
+    if (uiMod && uiAct) {
+      matrix[uiMod] = matrix[uiMod] || [];
+      if (!matrix[uiMod].includes(uiAct)) {
+        matrix[uiMod].push(uiAct);
+      }
+    }
+  });
+  return matrix;
+};
+
+const UI_TO_BACKEND_MODULES = {
+  Dashboard: ["dashboard"],
+  Leads: ["leads"],
+  Pipeline: ["pipelines"],
+  "Follow-ups": ["follow_ups"],
+  Tasks: ["tasks"],
+  "Contacts & Companies": ["contacts", "organizations"],
+  Deals: ["deals"],
+  Quotations: ["quotations"],
+  Team: ["teams", "users"],
+  Roles: ["roles"],
+  Settings: ["settings", "companies", "lead_sources", "custom_fields"],
+};
+
+const UI_TO_BACKEND_ACTION = {
+  View: "view",
+  Add: "create",
+  Edit: "update",
+  Delete: "delete",
+  Assign: "assign",
+  Reassign: "reassign",
+  Import: "import",
+  Export: "export",
+  Approve: "approve",
+  Download: "download",
+};
+
+const matrixToPermissionIds = (matrix, allPermissions) => {
+  const keyToId = new Map(
+    allPermissions.map((p) => [p.permissionKey, p.id])
+  );
+  const ids = new Set();
+  Object.entries(matrix || {}).forEach(([uiMod, actions]) => {
+    const backendMods = UI_TO_BACKEND_MODULES[uiMod] || [];
+    (actions || []).forEach((uiAct) => {
+      const backendAct = UI_TO_BACKEND_ACTION[uiAct];
+      if (!backendAct) return;
+      backendMods.forEach((bm) => {
+        const id = keyToId.get(`${bm}.${backendAct}`);
+        if (id) ids.add(id);
+      });
+    });
+  });
+  return Array.from(ids);
+};
+
 export default function Roles() {
-  const [roles, setRoles] = useState(INITIAL_ROLES);
-  const [selectedRoleId, setSelectedRoleId] = useState(INITIAL_ROLES[0].id);
+  const [roles, setRoles] = useState([]);
+  const [allPermissions, setAllPermissions] = useState([]);
+  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [loading, setLoading] = useState(true);
   const [openCreate, setOpenCreate] = useState(false);
   const [newRoleName, setNewRoleName] = useState("");
-  const [copyFrom, setCopyFrom] = useState(INITIAL_ROLES[0].id);
+  const [copyFrom, setCopyFrom] = useState("");
 
-  const activeRole = roles.find((r) => r.id === selectedRoleId) || roles[0];
+  useEffect(() => {
+    let mounted = true;
+    const cachedRoles = readPageCache("roles_list");
+    const cachedPerms = readPageCache("roles_permissions");
+    if (Array.isArray(cachedRoles) && cachedRoles.length > 0) {
+      Promise.resolve().then(() => {
+        if (!mounted) return;
+        setRoles(cachedRoles);
+        setSelectedRoleId((prev) => prev || cachedRoles[0].id);
+        setCopyFrom((prev) => prev || cachedRoles[0].id);
+        if (Array.isArray(cachedPerms)) setAllPermissions(cachedPerms);
+        setLoading(false);
+      });
+    }
+
+    const fetchRoles = async () => {
+      try {
+        const [rolesRes, permsRes] = await Promise.all([
+          axiosGet("/roles", { limit: 50 }),
+          axiosGet("/permissions", { limit: 100 }).catch(() => null),
+        ]);
+        if (!mounted) return;
+        const permList = permsRes?.data?.permissions || permsRes?.data || [];
+        if (Array.isArray(permList)) {
+          setAllPermissions(permList);
+          writePageCache("roles_permissions", permList);
+        }
+        const rows = rolesRes?.data?.roles || rolesRes?.data?.rows || rolesRes?.data;
+        if (mounted && Array.isArray(rows) && rows.length > 0) {
+          const mappedRoles = rows.map((r) => ({
+            id: r.id,
+            name: r.name,
+            description: r.description || "",
+            isSystemRole: Boolean(r.isSystemRole),
+            membersCount: r.membersCount ?? 0,
+            visibility: r.visibility || "All company records",
+            permissions: mapBackendPermissions(r),
+          }));
+          setRoles(mappedRoles);
+          writePageCache("roles_list", mappedRoles);
+          setSelectedRoleId((prev) => prev || rows[0].id);
+          setCopyFrom((prev) => prev || rows[0].id);
+        }
+      } catch {
+        // Fallback to initial roles
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+    fetchRoles();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const activeRole = roles.find((r) => r.id === selectedRoleId) || roles[0] || {
+    id: "",
+    name: "No Role Selected",
+    description: "",
+    membersCount: 0,
+    visibility: "All company records",
+    permissions: {},
+  };
   const activeMeta = ROLE_META[activeRole?.id] || {
     leadMember: `${activeRole?.membersCount ?? 0} Members`,
-    description: "Configure record visibility and module actions for this role.",
+    description:
+      activeRole?.description ||
+      "Configure record visibility and module actions for this role.",
   };
 
-  const togglePerm = (mod, act) => {
-    setRoles((prev) =>
-      prev.map((r) => {
-        if (r.id !== activeRole.id) return r;
-        const current = r.permissions[mod] || [];
-        const next = current.includes(act)
-          ? current.filter((a) => a !== act)
-          : [...current, act];
-        return { ...r, permissions: { ...r.permissions, [mod]: next } };
-      })
+  const isSuperAdmin = Boolean(
+    activeRole?.isSystemRole || activeRole?.name === "Super Admin"
+  );
+
+  const availablePermissionKeys = new Set(
+    allPermissions.map((p) => p.permissionKey)
+  );
+
+  const hasBackendPermission = (mod, act) => {
+    if (allPermissions.length === 0) return true;
+    const backendMods = UI_TO_BACKEND_MODULES[mod] || [];
+    const backendAct = UI_TO_BACKEND_ACTION[act];
+    if (!backendAct) return false;
+    return backendMods.some((bm) =>
+      availablePermissionKeys.has(`${bm}.${backendAct}`)
     );
   };
 
+  const togglePerm = async (mod, act) => {
+    if (isSuperAdmin || !activeRole?.id) return;
+    if (allPermissions.length === 0) {
+      showSnackbar("Permissions list not loaded yet. Please refresh.", "error");
+      return;
+    }
+    if (!hasBackendPermission(mod, act)) return;
+    const prevPermissions = activeRole.permissions || {};
+    const current = prevPermissions[mod] || [];
+    const nextActions = current.includes(act)
+      ? current.filter((a) => a !== act)
+      : [...current, act];
+    const nextMatrix = { ...prevPermissions, [mod]: nextActions };
+
+    setRoles((prev) =>
+      prev.map((r) =>
+        r.id === activeRole.id ? { ...r, permissions: nextMatrix } : r
+      )
+    );
+
+    const permissionIds = matrixToPermissionIds(nextMatrix, allPermissions);
+    try {
+      await axiosPut(`/roles/${activeRole.id}/permissions`, { permissionIds });
+      showSnackbar("Permissions updated successfully.", "success");
+    } catch (err) {
+      setRoles((prev) =>
+        prev.map((r) =>
+          r.id === activeRole.id ? { ...r, permissions: prevPermissions } : r
+        )
+      );
+      showSnackbar(
+        err.response?.data?.message || "Failed to update permissions.",
+        "error"
+      );
+    }
+  };
+
   const handleVisibilityChange = (val) => {
+    if (isSuperAdmin) return;
     setRoles((prev) =>
       prev.map((r) => (r.id === activeRole.id ? { ...r, visibility: val } : r))
     );
   };
 
-  const handleDeleteRole = () => {
-    if (roles.length <= 1) return;
-    const remaining = roles.filter((r) => r.id !== activeRole.id);
-    setRoles(remaining);
-    setSelectedRoleId(remaining[0].id);
+  const handleDeleteRole = async () => {
+    if (isSuperAdmin || roles.length <= 1 || !activeRole?.id) return;
+    try {
+      await axiosDelete(`/roles/${activeRole.id}`);
+      const remaining = roles.filter((r) => r.id !== activeRole.id);
+      setRoles(remaining);
+      setSelectedRoleId(remaining[0]?.id || "");
+      showSnackbar("Role deleted successfully.", "success");
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to delete role.",
+        "error"
+      );
+    }
   };
 
-  const handleCreateRole = (e) => {
+  const handleCreateRole = async (e) => {
     e.preventDefault();
-    if (!newRoleName.trim()) return;
+    const trimmedName = newRoleName.trim();
+    if (!trimmedName) return;
     const template = roles.find((r) => r.id === copyFrom) || roles[0];
-    const id = `role-${Date.now()}`;
-    setRoles((prev) => [
-      ...prev,
-      {
-        id,
-        name: newRoleName.trim(),
-        visibility: template.visibility,
-        membersCount: 0,
-        permissions: JSON.parse(JSON.stringify(template.permissions)),
-      },
-    ]);
-    setSelectedRoleId(id);
-    setNewRoleName("");
-    setOpenCreate(false);
+    const visibility = template?.visibility || "All company records";
+    const permissions = template?.permissions
+      ? JSON.parse(JSON.stringify(template.permissions))
+      : {};
+
+    try {
+      const res = await axiosPost("/roles", {
+        name: trimmedName,
+        description: `Custom role (${visibility})`,
+      });
+      const created = res?.data;
+      const id = created?.id || `role-${Date.now()}`;
+      if (created?.id && allPermissions.length > 0) {
+        const permissionIds = matrixToPermissionIds(permissions, allPermissions);
+        if (permissionIds.length > 0) {
+          await axiosPut(`/roles/${created.id}/permissions`, { permissionIds });
+        }
+      }
+      setRoles((prev) => [
+        ...prev,
+        {
+          id,
+          name: created?.name || trimmedName,
+          description: created?.description || "",
+          visibility,
+          membersCount: 0,
+          permissions,
+        },
+      ]);
+      setSelectedRoleId(id);
+      setNewRoleName("");
+      setOpenCreate(false);
+      showSnackbar("Role created successfully.", "success");
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to create role.",
+        "error"
+      );
+    }
+  };
+
+  const handleSelectRole = async (roleId) => {
+    setSelectedRoleId(roleId);
+    try {
+      const res = await axiosGet(`/roles/${roleId}`);
+      if (res?.data) {
+        const fresh = res.data;
+        setRoles((prev) =>
+          prev.map((r) =>
+            r.id === roleId
+              ? {
+                  ...r,
+                  name: fresh.name || r.name,
+                  description: fresh.description || r.description,
+                  isSystemRole: Boolean(fresh.isSystemRole),
+                  membersCount: fresh.membersCount ?? r.membersCount ?? 0,
+                  permissions: mapBackendPermissions(fresh),
+                }
+              : r
+          )
+        );
+      }
+    } catch {
+      // Keep existing role permissions if offline
+    }
   };
 
   return (
@@ -148,6 +428,12 @@ export default function Roles() {
         />
 
         {/* 2. Dark Blue Horizontal Role Tabs Bar */}
+        {loading && roles.length === 0 ? (
+          <div className="crm-card">
+            <Loader label="Loading roles & permissions..." />
+          </div>
+        ) : (
+        <>
         <section className="rounded-xl bg-gradient-to-r from-[#0255A5] via-[#013972] to-[#011B38] px-3 py-2.5 shadow-[0px_4px_35px_0px_#D2D2D240]">
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
             {roles.map((r) => {
@@ -162,7 +448,7 @@ export default function Roles() {
                       block: "nearest",
                       inline: "center",
                     });
-                    setSelectedRoleId(r.id);
+                    handleSelectRole(r.id);
                   }}
                   className={`flex shrink-0 items-center gap-2.5 rounded-lg px-4 py-2 text-[13px] transition-all cursor-pointer ${
                     selected
@@ -214,7 +500,7 @@ export default function Roles() {
           <button
             type="button"
             onClick={handleDeleteRole}
-            disabled={roles.length <= 1}
+            disabled={isSuperAdmin || roles.length <= 1}
             className="inline-flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2 text-[12.5px] font-normal text-[#0F172A] hover:border-[#FECACA] hover:bg-[#FEE2E2] hover:text-[#DC2626] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
           >
             <svg
@@ -244,8 +530,11 @@ export default function Roles() {
                 <button
                   key={opt.value}
                   type="button"
+                  disabled={isSuperAdmin}
                   onClick={() => handleVisibilityChange(opt.value)}
-                  className={`rounded-lg px-4 py-2 text-[12.5px] font-normal transition-all cursor-pointer ${
+                  className={`rounded-lg px-4 py-2 text-[12.5px] font-normal transition-all ${
+                    isSuperAdmin ? "cursor-not-allowed opacity-75" : "cursor-pointer"
+                  } ${
                     active
                       ? "bg-gradient-to-r from-[#012247] to-[#0066CC] text-white shadow-sm"
                       : "bg-transparent text-[#CBD5E1] hover:text-[#475569]"
@@ -284,36 +573,47 @@ export default function Roles() {
                         {mod}
                       </td>
                       {ACTIONS.map((act) => {
-                        const checked = granted.includes(act);
+                        const supported = isSuperAdmin || hasBackendPermission(mod, act);
+                        const checked = supported && granted.includes(act);
+                        const cellDisabled = isSuperAdmin || !supported;
                         return (
                           <td key={act} className="py-4 px-3 text-center">
-                            <button
-                              type="button"
-                              role="checkbox"
-                              aria-checked={checked}
-                              aria-label={`${mod} ${act}`}
-                              onClick={() => togglePerm(mod, act)}
-                              className={`mx-auto flex h-6 w-6 items-center justify-center rounded-full transition-all cursor-pointer ${
-                                checked
-                                  ? "bg-[#0073E6] text-white shadow-sm hover:bg-[#005BB5]"
-                                  : "border border-[#CBD5E1] bg-white hover:border-[#0073E6]"
-                              }`}
-                            >
-                              {checked && (
-                                <svg
-                                  width="12"
-                                  height="12"
-                                  viewBox="0 0 24 24"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2.8"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                >
-                                  <path d="M20 6 9 17l-5-5" />
-                                </svg>
-                              )}
-                            </button>
+                            {!supported ? (
+                              <span className="text-[12px] text-[#CBD5E1]">—</span>
+                            ) : (
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={checked}
+                                aria-label={`${mod} ${act}`}
+                                disabled={cellDisabled}
+                                onClick={() => togglePerm(mod, act)}
+                                className={`mx-auto flex h-6 w-6 items-center justify-center rounded-full transition-all ${
+                                  cellDisabled
+                                    ? "cursor-not-allowed opacity-70"
+                                    : "cursor-pointer"
+                                } ${
+                                  checked
+                                    ? "bg-[#0073E6] text-white shadow-sm hover:bg-[#005BB5]"
+                                    : "border border-[#CBD5E1] bg-white hover:border-[#0073E6]"
+                                }`}
+                              >
+                                {checked && (
+                                  <svg
+                                    width="12"
+                                    height="12"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2.8"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  >
+                                    <path d="M20 6 9 17l-5-5" />
+                                  </svg>
+                                )}
+                              </button>
+                            )}
                           </td>
                         );
                       })}
@@ -324,6 +624,8 @@ export default function Roles() {
             </table>
           </div>
         </section>
+        </>
+        )}
       </div>
 
       <Modal

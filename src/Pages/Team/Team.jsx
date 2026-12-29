@@ -1,14 +1,17 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { axiosGet, axiosPatch, axiosPost } from "@/Axios";
+import { readPageCache, writePageCache } from "@/utils/pageCache";
+import { showSnackbar } from "@/Components/common/Snackbar";
 import DashboardShell from "@/Components/common/DashboardShell";
 import PageHeader from "@/Components/common/PageHeader";
 import Button from "@/Components/common/Button";
 import DataTable from "@/Components/common/DataTable";
 import Modal from "@/Components/common/Modal";
 import Dropdown from "@/Components/common/Dropdown";
+import Loader from "@/Components/common/Loader";
 import TeamMetricCards from "@/Pages/Team/TeamMetricCards";
-import { TEAM_MEMBERS } from "@/data/crmData";
 
 const ROLE_OPTIONS = ["Admin", "Sales Manager", "Team Leader", "Sales Executive"];
 
@@ -25,20 +28,140 @@ function getAvatarGradient(name = "") {
 }
 
 export default function Team() {
-  const [members, setMembers] = useState(TEAM_MEMBERS);
+  const [members, setMembers] = useState([]);
+  const [roles, setRoles] = useState([]);
   const [search, setSearch] = useState("");
   const [openAdd, setOpenAdd] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
     name: "",
     email: "",
+    password: "",
     phone: "",
     designation: "Sales Executive",
     department: "Sales",
     team: "Inbound Desk",
-    reportsTo: "Priya Nair",
-    role: "Sales Executive",
+    reportsTo: "",
+    roleId: "",
   });
+
+  useEffect(() => {
+    let mounted = true;
+    const cachedMembers = readPageCache("team_members");
+    const cachedRoles = readPageCache("team_roles");
+    if (Array.isArray(cachedMembers)) {
+      Promise.resolve().then(() => {
+        if (!mounted) return;
+        setMembers(cachedMembers);
+        if (Array.isArray(cachedRoles)) {
+          setRoles(cachedRoles);
+          if (cachedRoles[0]?.id) {
+            setForm((p) => ({ ...p, roleId: p.roleId || cachedRoles[0].id }));
+          }
+        }
+        setLoading(false);
+      });
+    }
+
+    const fetchUsersAndRoles = async () => {
+      try {
+        const [usersRes, rolesRes, leadsRes] = await Promise.all([
+          axiosGet("/users", { limit: 100 }).catch((err) => {
+            showSnackbar(
+              err.response?.data?.message || "Unable to load employees.",
+              "error"
+            );
+            return null;
+          }),
+          axiosGet("/roles", { limit: 50 }).catch(() => null),
+          axiosGet("/leads", { limit: 100, page: 1 }).catch(() => null),
+        ]);
+        if (!mounted) return;
+
+        let leadRows = Array.isArray(leadsRes?.data)
+          ? leadsRes.data
+          : Array.isArray(leadsRes?.data?.leads)
+            ? leadsRes.data.leads
+            : Array.isArray(leadsRes?.data?.rows)
+              ? leadsRes.data.rows
+              : [];
+        const totalLeadPages = Number(
+          leadsRes?.pagination?.totalPages ?? leadsRes?.meta?.totalPages ?? 1
+        );
+        if (totalLeadPages > 1) {
+          const extraPages = await Promise.all(
+            Array.from({ length: Math.min(totalLeadPages - 1, 9) }, (_, i) =>
+              axiosGet("/leads", { limit: 100, page: i + 2 }).catch(() => null)
+            )
+          );
+          if (!mounted) return;
+          extraPages.forEach((pg) => {
+            const extraRows = Array.isArray(pg?.data)
+              ? pg.data
+              : Array.isArray(pg?.data?.leads)
+                ? pg.data.leads
+                : [];
+            leadRows = leadRows.concat(extraRows);
+          });
+        }
+
+        const assignedCounts = new Map();
+        leadRows.forEach((l) => {
+          const uid = l.assignedToId || l.assignedTo?.id;
+          if (uid) {
+            assignedCounts.set(uid, (assignedCounts.get(uid) || 0) + 1);
+          }
+        });
+        const rows = usersRes?.data?.users || usersRes?.data?.rows || usersRes?.data;
+        if (Array.isArray(rows)) {
+          const mappedMembers = rows.map((u) => {
+            const name = `${u.firstName || ""} ${u.lastName || ""}`.trim();
+            const initials = `${u.firstName?.[0] || "U"}${u.lastName?.[0] || ""}`.toUpperCase();
+            return {
+              id: u.id,
+              name,
+              initials,
+              email: u.email,
+              phone: u.mobile || "",
+              designation: u.designation || "Sales Executive",
+              department: u.department?.name || "Sales",
+              team: u.team?.name || "",
+              reportsTo: u.reportingManager
+                ? `${u.reportingManager.firstName || ""} ${u.reportingManager.lastName || ""}`.trim()
+                : "—",
+              role: u.role?.name || "Sales Executive",
+              isSuperAdmin: Boolean(
+                u.role?.isSystemRole || u.role?.name === "Super Admin"
+              ),
+              openLeads: assignedCounts.get(u.id) || 0,
+              active: u.status === "active",
+              canReceiveLeads: u.status === "active",
+            };
+          });
+          setMembers(mappedMembers);
+          writePageCache("team_members", mappedMembers);
+        }
+        const roleList = rolesRes?.data?.roles || rolesRes?.data || [];
+        if (Array.isArray(roleList)) {
+          setRoles(roleList);
+          writePageCache("team_roles", roleList);
+          if (roleList[0]?.id) {
+            setForm((p) => ({ ...p, roleId: p.roleId || roleList[0].id }));
+          }
+        }
+      } catch {
+        // Keep empty state when unauthenticated or offline
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+    fetchUsersAndRoles();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const stats = useMemo(() => {
     const activeCount = members.filter((m) => m.active).length;
@@ -64,45 +187,97 @@ export default function Team() {
     );
   }, [members, search]);
 
-  const handleAdd = (e) => {
+  const handleAdd = async (e) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.email.trim()) return;
-    const initials = form.name
-      .split(" ")
-      .map((p) => p[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase();
-    setMembers((prev) => [
-      ...prev,
-      {
-        id: `e${prev.length + 1}`,
-        name: form.name.trim(),
-        initials,
+    if (!form.email.trim() || !form.password || !form.roleId) {
+      showSnackbar("Role, email, and password are required.", "error");
+      return;
+    }
+    const nameParts = form.name.trim().split(/\s+/).filter(Boolean);
+    const firstName = nameParts[0] || form.email.split("@")[0];
+    const lastName = nameParts.slice(1).join(" ") || undefined;
+
+    setSaving(true);
+    try {
+      const res = await axiosPost("/users", {
+        firstName,
+        lastName,
         email: form.email.trim(),
-        phone: form.phone || "+91 98201 11099",
-        designation: form.designation,
-        department: form.department,
-        team: form.team,
-        reportsTo: form.reportsTo,
-        role: form.role,
-        openLeads: 0,
-        active: true,
-        canReceiveLeads: true,
-      },
-    ]);
-    setOpenAdd(false);
-    setForm((p) => ({ ...p, name: "", email: "", phone: "" }));
+        password: form.password,
+        mobile: form.phone.trim() || undefined,
+        designation: form.designation.trim() || undefined,
+        roleId: form.roleId,
+      });
+      const created = res?.data;
+      const roleObj = roles.find((r) => r.id === form.roleId);
+      const displayName =
+        `${created?.firstName || firstName} ${created?.lastName || lastName || ""}`.trim();
+      const initials = displayName
+        .split(/\s+/)
+        .map((p) => p[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase();
+
+      setMembers((prev) => [
+        ...prev,
+        {
+          id: created?.id || `e-${Date.now()}`,
+          name: displayName,
+          initials,
+          email: created?.email || form.email.trim(),
+          phone: created?.mobile || form.phone || "",
+          designation: created?.designation || form.designation,
+          department: form.department,
+          team: form.team,
+          reportsTo: form.reportsTo || "—",
+          role: roleObj?.name || "User",
+          openLeads: 0,
+          active: true,
+          canReceiveLeads: true,
+        },
+      ]);
+      setOpenAdd(false);
+      setForm((p) => ({ ...p, name: "", email: "", password: "", phone: "" }));
+      showSnackbar("Employee created and credentials sent to email.", "success");
+    } catch (err) {
+      const apiErrors = err.response?.data?.errors;
+      showSnackbar(
+        (Array.isArray(apiErrors) && apiErrors[0]?.message) ||
+          err.response?.data?.message ||
+          "Failed to create employee.",
+        "error"
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const toggleActive = (id) => {
-    setMembers((prev) =>
-      prev.map((m) =>
-        m.id === id
-          ? { ...m, active: !m.active, canReceiveLeads: !m.active }
-          : m
-      )
-    );
+  const toggleActive = async (id) => {
+    const target = members.find((m) => m.id === id);
+    if (!target || target.isSuperAdmin) return;
+    const nextActive = !target.active;
+    try {
+      await axiosPatch(`/users/${id}/status`, {
+        status: nextActive ? "active" : "inactive",
+      });
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.id === id
+            ? { ...m, active: nextActive, canReceiveLeads: nextActive }
+            : m
+        )
+      );
+      showSnackbar(
+        `User marked ${nextActive ? "active" : "inactive"}.`,
+        "success"
+      );
+    } catch (err) {
+      showSnackbar(
+        err.response?.data?.message || "Failed to update user status.",
+        "error"
+      );
+    }
   };
 
   const handleRoleChange = (id, nextRole) => {
@@ -128,13 +303,7 @@ export default function Team() {
           </span>
           <div className="min-w-0">
             <p className="font-delight text-[13.5px] font-normal leading-snug text-[#0F172A] truncate">
-              {row.name}
-            </p>
-            <p className="font-delight text-[11px] font-normal leading-snug text-[#B8C0CC]">
-              {row.id.toUpperCase()}
-            </p>
-            <p className="font-delight text-[11px] font-normal leading-snug text-[#64748B] truncate">
-              {row.email}
+              {row.name || "Employee"}
             </p>
           </div>
         </div>
@@ -157,9 +326,11 @@ export default function Team() {
           <p className="font-delight text-[13.5px] font-normal leading-snug text-[#0F172A]">
             {row.department}
           </p>
-          <p className="font-delight text-[11.5px] font-normal leading-snug text-[#B8C0CC]">
-            {row.team}
-          </p>
+          {row.team && (
+            <p className="font-delight text-[11.5px] font-normal leading-snug text-[#B8C0CC]">
+              {row.team}
+            </p>
+          )}
         </div>
       ),
     },
@@ -227,9 +398,18 @@ export default function Team() {
       render: (row) => (
         <button
           type="button"
+          disabled={row.isSuperAdmin}
           onClick={() => toggleActive(row.id)}
-          title={row.active ? "Click to mark inactive" : "Click to mark active"}
-          className={`inline-flex items-center justify-center rounded-md border px-3 py-1 text-[12px] font-normal transition-colors cursor-pointer ${
+          title={
+            row.isSuperAdmin
+              ? "Super Admin is always active"
+              : row.active
+                ? "Click to mark inactive"
+                : "Click to mark active"
+          }
+          className={`inline-flex items-center justify-center rounded-md border px-3 py-1 text-[12px] font-normal transition-colors ${
+            row.isSuperAdmin ? "cursor-not-allowed opacity-80" : "cursor-pointer"
+          } ${
             row.active
               ? "border-[#A7F3D0] bg-[#E6FAF0] text-[#059669] hover:bg-[#D1FAE5]"
               : "border-[#FECACA] bg-[#FEE2E2] text-[#DC2626] hover:bg-[#FECACA]"
@@ -280,14 +460,18 @@ export default function Team() {
         />
 
         <section className="crm-card overflow-hidden">
-          <DataTable
-            columns={columns}
-            data={visibleMembers}
-            rowKey="id"
-            minWidthClass="min-w-[860px]"
-            showToolbar={false}
-            showPagination={visibleMembers.length > 10}
-          />
+          {loading && members.length === 0 ? (
+            <Loader label="Loading employees..." />
+          ) : (
+            <DataTable
+              columns={columns}
+              data={visibleMembers}
+              rowKey="id"
+              minWidthClass="min-w-[860px]"
+              showToolbar={false}
+              showPagination={visibleMembers.length > 10}
+            />
+          )}
         </section>
       </div>
 
@@ -300,8 +484,8 @@ export default function Team() {
             <Button variant="soft" onClick={() => setOpenAdd(false)}>
               Cancel
             </Button>
-            <Button type="submit" form="add-employee-form" variant="primary">
-              Save Employee
+            <Button type="submit" form="add-employee-form" variant="primary" disabled={saving}>
+              {saving ? "Saving..." : "Save Employee"}
             </Button>
           </>
         }
@@ -323,6 +507,18 @@ export default function Team() {
               required
               value={form.email}
               onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
+              className="h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-[13px] focus:border-[#0B63B8] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12.5px] text-[#475569]">Password *</label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={form.password}
+              onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
+              placeholder="Minimum 8 characters"
               className="h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-[13px] focus:border-[#0B63B8] focus:outline-none"
             />
           </div>
@@ -365,10 +561,10 @@ export default function Team() {
           />
           <Dropdown
             variant="light"
-            label="Role"
-            value={form.role}
-            onChange={(val) => setForm((p) => ({ ...p, role: val }))}
-            options={ROLE_OPTIONS}
+            label="Role *"
+            value={form.roleId}
+            onChange={(val) => setForm((p) => ({ ...p, roleId: val }))}
+            options={roles.map((r) => ({ label: r.name, value: r.id }))}
           />
         </form>
       </Modal>

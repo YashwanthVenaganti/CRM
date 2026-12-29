@@ -1,7 +1,20 @@
 "use client";
 
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { axiosPost } from "@/Axios";
+import { showSnackbar } from "@/Components/common/Snackbar";
+import { canAccessPath, hasUserPermissionsLoaded } from "@/utils/authUser";
+
+const subscribeUser = (callback) => {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
+};
+
+const getStoredUserJson = () => {
+  if (typeof window === "undefined") return "";
+  return localStorage.getItem("crm_user") || "";
+};
 
 const SIDEBAR_SCROLL_KEY = "wtw_sidebar_scroll_top";
 const SIDEBAR_GROUPS_KEY = "wtw_sidebar_open_groups";
@@ -36,7 +49,6 @@ const NAV_GROUPS = [
       { id: "contacts", label: "Contacts & Companies", href: "/contacts", icon: "contacts" },
       { id: "deals", label: "Deals & Opportunities", href: "/deals", icon: "handshake" },
       { id: "quotations", label: "Quotations", href: "/quotations", icon: "file-text" },
-      { id: "customers", label: "Customers", href: "/customers", icon: "user-check" },
     ],
   },
   {
@@ -265,6 +277,24 @@ export default function Sidebar({
   const router = useRouter();
   const pathname = usePathname();
   const navRef = useRef(null);
+  const userJson = useSyncExternalStore(subscribeUser, getStoredUserJson, () => "");
+
+  let parsedUser = null;
+  if (userJson) {
+    try {
+      parsedUser = JSON.parse(userJson);
+    } catch {
+      parsedUser = null;
+    }
+  }
+
+  const permissionsReady = hasUserPermissionsLoaded(parsedUser);
+  const visibleGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: permissionsReady
+      ? group.items.filter((item) => canAccessPath(parsedUser, item.href))
+      : group.items,
+  })).filter((group) => group.items.length > 0);
 
   const [openGroups, setOpenGroups] = useState(() => {
     if (typeof window === "undefined") return DEFAULT_OPEN_GROUPS;
@@ -329,6 +359,23 @@ export default function Sidebar({
     onCloseMobile?.();
   };
 
+  const handleLogout = async () => {
+    try {
+      await axiosPost("/auth/logout", {});
+    } catch {
+      // Proceed with local logout even if token is already expired
+    } finally {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("crm_token");
+        localStorage.removeItem("crm_user");
+        window.dispatchEvent(new Event("storage"));
+      }
+      showSnackbar("Logged out successfully.", "success");
+      onCloseMobile?.();
+      router.replace("/login");
+    }
+  };
+
   const sidebarContent = (
     <aside className="flex h-full w-full flex-col border-r border-[#EEF2F6] bg-white select-none">
       {/* Brand header */}
@@ -374,7 +421,7 @@ export default function Sidebar({
         }}
         className="sidebar-scrollbar flex-1 space-y-4 overflow-y-auto px-3 py-4"
       >
-        {NAV_GROUPS.map((group) => {
+        {visibleGroups.map((group) => {
           const isOpen = openGroups[group.id] ?? true;
           return (
             <div key={group.id}>
@@ -432,6 +479,34 @@ export default function Sidebar({
           );
         })}
       </nav>
+
+      {/* Logout footer */}
+      <div className="border-t border-[#F1F5F9] p-3">
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="flex w-full h-[48px] items-center gap-2.5 rounded-[8px] px-3 text-left text-[#DC2626] hover:bg-[#FEE2E2]/60 transition-colors cursor-pointer"
+        >
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="shrink-0"
+          >
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+          <span className="font-delight text-[14.5px] font-medium leading-none">
+            Logout
+          </span>
+        </button>
+      </div>
     </aside>
   );
 
