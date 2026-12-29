@@ -56,9 +56,17 @@ export default function Team() {
         if (!mounted) return;
         setMembers(cachedMembers);
         if (Array.isArray(cachedRoles)) {
-          setRoles(cachedRoles);
-          if (cachedRoles[0]?.id) {
-            setForm((p) => ({ ...p, roleId: p.roleId || cachedRoles[0].id }));
+          const assignableCachedRoles = cachedRoles.filter(
+            (r) =>
+              !r.isSystemRole &&
+              r.name?.trim().toLowerCase() !== "super admin"
+          );
+          setRoles(assignableCachedRoles);
+          if (assignableCachedRoles[0]?.id) {
+            setForm((p) => ({
+              ...p,
+              roleId: p.roleId || assignableCachedRoles[0].id,
+            }));
           }
         }
         setLoading(false);
@@ -145,10 +153,18 @@ export default function Team() {
         }
         const roleList = rolesRes?.data?.roles || rolesRes?.data || [];
         if (Array.isArray(roleList)) {
-          setRoles(roleList);
-          writePageCache("team_roles", roleList);
-          if (roleList[0]?.id) {
-            setForm((p) => ({ ...p, roleId: p.roleId || roleList[0].id }));
+          const assignableRoles = roleList.filter(
+            (r) =>
+              !r.isSystemRole &&
+              r.name?.trim().toLowerCase() !== "super admin"
+          );
+          setRoles(assignableRoles);
+          writePageCache("team_roles", assignableRoles);
+          if (assignableRoles[0]?.id) {
+            setForm((p) => ({
+              ...p,
+              roleId: p.roleId || assignableRoles[0].id,
+            }));
           }
         }
       } catch {
