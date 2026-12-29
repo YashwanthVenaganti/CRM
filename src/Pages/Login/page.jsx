@@ -206,7 +206,13 @@ export default function Login() {
                 </button>
               </div>
 
-              <div className="mt-2 flex justify-end">
+              <div className="mt-2 flex items-center justify-between">
+                <Link
+                  href="/register"
+                  className="text-[12px] text-[#0F172A] underline underline-offset-2 hover:text-[#0066CC]"
+                >
+                  register
+                </Link>
                 <Link
                   href="/forgot-password"
                   className="text-[12px] text-[#0F172A] underline underline-offset-2 hover:text-[#0066CC]"
